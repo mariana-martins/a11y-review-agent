@@ -1,0 +1,148 @@
+# Planning
+
+Seven sessions. Each task has a "done when" criterion; a task is done only when the criterion holds, not when the code exists.
+
+Status: `[ ]` not started · `[~]` in progress · `[x]` done
+
+At the end of every session, update this file: what got done, what changed and why.
+
+Each session ends with something that works. Sessions 1–3 are ugly on purpose: design comes in at session 4, once there is real behavior to design for. If energy runs out, stop after session 4: sessions 1–4 already make a presentable project, and 5–7 are what make it different.
+
+## Session 1 — make text appear
+
+Understand by the end: streaming end to end, and why the key stays on the server.
+
+- [~] Create the public GitHub repository, the guide files, and the first commit
+      Done when: the repository is live with `AGENTS.md`, `PLANNING.md` and `README.md`
+- [x] Create the Next.js project with TypeScript and Tailwind
+      Done when: `npm run dev` opens a page of yours on localhost
+- [ ] Set up tooling: Prettier, Vitest + React Testing Library, Playwright + `@axe-core/playwright`
+      Done when: the format, test and end-to-end commands run and pass on the empty project, and are listed in `AGENTS.md`
+- [ ] Set up the local model for development
+      Done when: the local server listens only on `127.0.0.1`, the chosen model answers a request, and the server URL and model name are in `.env.local`, which is git-ignored
+- [ ] Write the server route that calls the model and returns the whole response
+      Done when: you call the route and see the complete text, still without streaming
+- [ ] Turn the route into a stream and consume it in the browser
+      Done when: the text appears progressively, and you can explain out loud what each end does
+
+## Session 2 — events and errors
+
+Understand by the end: the AG-UI event model, and the failure taxonomy, which is what separates a demo from a product.
+
+- [ ] Make the route emit AG-UI events instead of raw text
+      Done when: the stream is a sequence of AG-UI events, from `RUN_STARTED` to `RUN_FINISHED` or `RUN_ERROR`, and you can explain each one out loud
+
+- [ ] List the possible errors and what each one should tell the person
+      Done when: the list exists in writing, before any code
+- [ ] Trigger each error on purpose and handle it
+      Done when: local server down, model not loaded, timeout and a connection dropped mid-stream show different states, and none leaves the screen stuck
+
+## Session 3 — the structured plan
+
+Understand by the end: tool use (function calling), and reliable output instead of prose.
+
+To evaluate: AG-UI models "pause for human input" as `RUN_FINISHED` with an `interrupt` outcome, resumed by a new run on the same thread. Candidate fit for editing the plan before running.
+
+- [ ] Make the model return a list of steps instead of prose
+      Done when: the route returns steps your code walks through without guessing anything
+- [ ] Show the plan and allow editing before running
+      Done when: you can delete a step and the run respects it
+
+## Session 4 — the interface
+
+Understand by the end: how each agent state looks, now designed against real behavior.
+
+Open questions, to answer in this session:
+
+- When a run finishes normally with all its findings, which of the seven states does the screen show? Is "finished" an eighth state?
+- How does a screen reader user learn that the run has ended? (Crosses with session 6.)
+
+- [ ] Design the seven states in Figma: empty, plan, running, finding, uncertainty, error, cancelled
+      Done when: seven screens exist, not only the happy path
+- [ ] Define the visual system: typography, color, spacing, border weight
+      Done when: a small set of tokens exists and the screen does not look like a template
+- [ ] Implement the states
+      Done when: each of the seven can be reached on the real screen
+
+## Session 5 — cancel and redirect
+
+Understand by the end: `AbortController` on the client and on the server.
+
+To evaluate: AG-UI has no cancel event. A connection closed before a terminal event is a "truncated run". Redirecting may fit the same interrupt and resume mechanism as session 3.
+
+- [ ] Cancel on the client
+      Done when: the button stops the screen from updating
+- [ ] Propagate the cancellation to the server
+      Done when: cancelling actually stops spending tokens, instead of only hiding the result
+- [ ] Redirect mid-run
+      Done when: you can change course during a run without starting over, and the findings already received are kept
+
+## Session 6 — accessibility
+
+Understand by the end: the angle nobody has solved, and the basis for the article.
+
+- [ ] Test what exists with a screen reader and write down what is unbearable
+      Done when: a list of observed problems exists, not assumed ones
+- [ ] Solve the announcement of streaming content
+      Done when: you can follow along without being interrupted at every token
+- [ ] Solve focus when content changes under the cursor
+      Done when: keyboard navigation during a run does not lose its place
+- [ ] Announce agent state, progress and errors
+      Done when: without looking at the screen you can tell whether it is running, stuck or finished
+- [ ] Solve the focus indicator within the chosen visual style
+      Done when: focus is obvious even with heavy borders everywhere
+
+## Session 7 — publish
+
+Understand by the end: how the project becomes a public portfolio piece without exposing your key.
+
+Publishing has three layers, none of which costs money: demo mode as the default, an option to use your own key, and a short screen recording in the README and portfolio page.
+
+Hosting: Vercel or GitHub Pages, to decide in this session. Both are free. GitHub Pages serves static files only, so there is no server route: demo mode must replay fixtures in the browser, and the own key would have to go from the browser straight to the provider.
+
+Open question, to answer in this session: the own key passes through our server route for the single request that uses it. The alternative is the browser calling the provider directly, so the key goes only to the provider. Pass-through keeps one code path; direct calls ask less trust from the visitor. Decide and record an ADR.
+
+- [ ] Record real responses as fixtures
+      Done when: files exist with the chunks and timings of a real run
+- [ ] Build the demo mode that replays the fixtures at the original pace
+      Done when: the full experience runs with zero API calls
+- [ ] Choose the cloud provider and set a spending cap
+      Done when: the cloud provider is chosen and recorded in an ADR, and a monthly limit exists in its dashboard before the first cloud call
+- [ ] Add the bring-your-own-key field
+      Done when: whoever pastes their own key runs live; invalid key and rate limit show their own error states; the key is stored only in the browser and used only in passing, never stored or logged on the server
+- [ ] Deploy to Vercel with demo mode as the default
+      Done when: a public URL exists that works and does not spend your money
+- [ ] Record a short video and write the README
+      Done when: the project can be understood in thirty seconds without running anything
+- [ ] Write the case study
+      Done when: it is in the portfolio with the design reasoning, not only screenshots
+
+## Planned dependencies
+
+Installed on first use, not before, so `package.json` never holds a line nobody can explain.
+
+- Radix Primitives — session 4. Before installing, compare with native `<dialog>` / Popover API and check Radix's maintenance status.
+- `clsx` — session 4, when the first component combines conditional classes. Add `tailwind-merge` only if components accept an external `className`.
+- `lucide-react` — session 4. Decorative icons get `aria-hidden`; icon-only buttons need an accessible name.
+
+## Session log
+
+### Session 1
+
+Decisions so far:
+
+- Name: `a11y-review-agent`.
+- Testing: Vitest + React Testing Library for units and components; Playwright + `@axe-core/playwright` for flows and automated accessibility checks. axe covers only part of WCAG, so manual screen reader testing stays mandatory.
+- Formatting: Prettier with `prettier-plugin-tailwindcss`.
+- State: `useReducer` for the review session state machine. No React Query: there is no server state to cache, demo mode makes no requests, and its streaming helpers would hide the loop and the cancellation that are meant to be written by hand.
+- Model: development runs against a local model, to avoid API costs. The cloud API is used only in the published version, with the visitor's own key. Cloud provider chosen in session 7.
+- Local model: `mlx-serve` with `scottlowry/Swift-1.5-Qwen3.8-27b-oQ8e-mtp` (8-bit), OpenAI-compatible API. Smoke test with a forced `propose_plan` tool call: valid JSON with relevant WCAG criteria; prompt read at ~840 tokens/s, output at ~18 tokens/s; tool call arguments arrived in a single chunk after ~17 s of `: keepalive` comment lines.
+- Session 2 errors are local failures (server down, model not loaded, timeout, dropped connection). Cloud errors (invalid key, rate limit) are tested in session 7, when the cloud is first called.
+- Second local model: `mlx-community/Inkling-2-Mini-oQ4e-mtp` (4-bit). Same smoke test: six relevant criteria, including 2.4.7 and 2.5.8 from WCAG 2.2, phrased as checks to run rather than findings; output at ~90 tokens/s, about five times faster than Swift. Prompt read at ~80 tokens/s, likely slowed by the first load. One sample each: compare again in session 3.
+- `mlx-serve` now listens only on `127.0.0.1` (it was `0.0.0.0`, reachable from the local network).
+- AG-UI enters in session 2, after session 1 has shown raw streaming without layers on top.
+- Out of scope: showing how the model uses the machine's memory and resources.
+- ADRs start in session 2.
+- `CLAUDE.md` contains only `@AGENTS.md`, so Claude Code always loads the conventions without depending on its native `AGENTS.md` fallback.
+- `create-next-app` ran with `--disable-git` so the first commit follows Conventional Commits.
+- Leftover to fix in session 4: `layout.tsx` loads Geist, but `globals.css` overrides the body font with Arial.
