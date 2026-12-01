@@ -91,12 +91,19 @@ Never skip straight to the last step, and for the three hand-written areas never
 Run before asking for review:
 
 ```bash
-npm run lint
-npx tsc --noEmit
+npm run format:check   # Prettier; fix with npm run format
+npm run lint           # ESLint
+npm run typecheck      # tsc --noEmit
+npm test               # Vitest, single run (npm run test:watch while working)
+npm run test:e2e       # Playwright + axe; starts npm run dev or reuses a running one
 npm run build
 ```
 
-Format, unit test and end-to-end commands are added here when the tooling task in session 1 is done.
+Test file locations:
+
+- Unit and component tests sit next to the code they test, as `*.test.ts` or `*.test.tsx` under `src/`.
+- End-to-end tests live in `e2e/` as `*.spec.ts`.
+- axe catches only part of WCAG. Passing it does not mean accessible: manual screen reader testing stays mandatory.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -13,7 +13,7 @@ Work in progress. See [`PLANNING.md`](PLANNING.md) for where it stands.
 
 ## Run locally
 
-Requires Node.js 20.9 or later.
+Requires Node.js 24 or later.
 
 ```bash
 npm install

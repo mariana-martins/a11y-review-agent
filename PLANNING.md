@@ -12,13 +12,13 @@ Each session ends with something that works. Sessions 1–3 are ugly on purpose:
 
 Understand by the end: streaming end to end, and why the key stays on the server.
 
-- [~] Create the public GitHub repository, the guide files, and the first commit
+- [x] Create the public GitHub repository, the guide files, and the first commit
       Done when: the repository is live with `AGENTS.md`, `PLANNING.md` and `README.md`
 - [x] Create the Next.js project with TypeScript and Tailwind
       Done when: `npm run dev` opens a page of yours on localhost
-- [ ] Set up tooling: Prettier, Vitest + React Testing Library, Playwright + `@axe-core/playwright`
+- [x] Set up tooling: Prettier, Vitest + React Testing Library, Playwright + `@axe-core/playwright`
       Done when: the format, test and end-to-end commands run and pass on the empty project, and are listed in `AGENTS.md`
-- [ ] Set up the local model for development
+- [x] Set up the local model for development
       Done when: the local server listens only on `127.0.0.1`, the chosen model answers a request, and the server URL and model name are in `.env.local`, which is git-ignored
 - [ ] Write the server route that calls the model and returns the whole response
       Done when: you call the route and see the complete text, still without streaming
@@ -139,7 +139,10 @@ Decisions so far:
 - Local model: `mlx-serve` with `scottlowry/Swift-1.5-Qwen3.8-27b-oQ8e-mtp` (8-bit), OpenAI-compatible API. Smoke test with a forced `propose_plan` tool call: valid JSON with relevant WCAG criteria; prompt read at ~840 tokens/s, output at ~18 tokens/s; tool call arguments arrived in a single chunk after ~17 s of `: keepalive` comment lines.
 - Session 2 errors are local failures (server down, model not loaded, timeout, dropped connection). Cloud errors (invalid key, rate limit) are tested in session 7, when the cloud is first called.
 - Second local model: `mlx-community/Inkling-2-Mini-oQ4e-mtp` (4-bit). Same smoke test: six relevant criteria, including 2.4.7 and 2.5.8 from WCAG 2.2, phrased as checks to run rather than findings; output at ~90 tokens/s, about five times faster than Swift. Prompt read at ~80 tokens/s, likely slowed by the first load. One sample each: compare again in session 3.
+- Default development model: Inkling, until we decide otherwise. Fast iterations matter more while writing the streaming loop. Swift stays available for slow-stream testing in session 6.
 - `mlx-serve` now listens only on `127.0.0.1` (it was `0.0.0.0`, reachable from the local network).
+- `@types/node` raised from 20 to 24: Vitest 5 requires 22 or later, and 24 is the Node version in use.
+- Smoke tests: a Vitest test that the page renders its `h1`, and a Playwright test that axe finds no violations on the home page. The axe test was checked to fail on an `<img>` without `alt`.
 - AG-UI enters in session 2, after session 1 has shown raw streaming without layers on top.
 - Out of scope: showing how the model uses the machine's memory and resources.
 - ADRs start in session 2.
