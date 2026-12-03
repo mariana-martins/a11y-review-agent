@@ -17,6 +17,7 @@ Output:
 
 export async function POST(request: NextRequest) {
   const { source } = await request.json();
+
   const response = await fetch(
     `${process.env.MODEL_BASE_URL}/chat/completions`,
     {
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({
         model: process.env.MODEL_NAME,
+        stream: true,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: source },
@@ -37,7 +39,51 @@ export async function POST(request: NextRequest) {
   if (!response.ok) {
     throw new Error(`Error HTTP: ${response.status}`);
   }
-  const result = await response.json();
-  const review = result.choices[0].message.content;
-  return Response.json({ sourceResult: review });
+
+  if (!response.body) {
+    throw new Error("Response body is empty");
+  }
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      const encoder = new TextEncoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          if (!trimmedLine.startsWith("data:")) continue;
+
+          const data = trimmedLine.replace(/^data:\s*/, "");
+
+          if (data === "[DONE]") continue;
+
+          const parsed = JSON.parse(data);
+          const content = parsed.choices?.[0]?.delta?.content;
+
+          if (content) {
+            controller.enqueue(encoder.encode(content));
+          }
+        }
+      }
+
+      controller.close();
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+    },
+  });
 }
