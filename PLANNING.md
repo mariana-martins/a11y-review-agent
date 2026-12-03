@@ -20,9 +20,9 @@ Understand by the end: streaming end to end, and why the key stays on the server
       Done when: the format, test and end-to-end commands run and pass on the empty project, and are listed in `AGENTS.md`
 - [x] Set up the local model for development
       Done when: the local server listens only on `127.0.0.1`, the chosen model answers a request, and the server URL and model name are in `.env.local`, which is git-ignored
-- [ ] Write the server route that calls the model and returns the whole response
+- [x] Write the server route that calls the model and returns the whole response
       Done when: you call the route and see the complete text, still without streaming
-- [ ] Turn the route into a stream and consume it in the browser
+- [x] Turn the route into a stream and consume it in the browser
       Done when: the text appears progressively, and you can explain out loud what each end does
 
 ## Session 2 — events and errors
@@ -149,3 +149,12 @@ Decisions so far:
 - `CLAUDE.md` contains only `@AGENTS.md`, so Claude Code always loads the conventions without depending on its native `AGENTS.md` fallback.
 - `create-next-app` ran with `--disable-git` so the first commit follows Conventional Commits.
 - Leftover to fix in session 4: `layout.tsx` loads Geist, but `globals.css` overrides the body font with Arial.
+- Route: `POST /api/review` takes `{ source }` only. Model name and system prompt are added on the server, so the browser cannot change them. The route returns only the review text, so a provider change in session 7 touches the route and not the screen.
+- `next dev` now listens on `127.0.0.1` only; Playwright targets `127.0.0.1` because `localhost` may resolve to `::1`.
+- Streaming: the route reads the model's SSE (buffering incomplete lines, skipping `[DONE]`), and forwards plain text chunks. The browser reads plain text, so it needs no line buffer, only `TextDecoder` with `stream: true`.
+- `reasoning_content` is dropped for now: a screen reader would read the whole draft before the review. Cost: silence while the model reasons, observed from 1 s to 23 s. Sessions 4 and 6 must cover that wait with an announcement, not only an animation.
+- Model changed to `ddalcu/Inkling-2-Mini-MLX-8bit`: the 4-bit model was removed from the machine. Output at ~50 tokens/s, against ~120 for the 4-bit one in the same test.
+- System prompt, first draft: the model treated `<img src="a.png">` as an image it could not see and returned a generic checklist. Rewritten to state that the message is always source code, and to target WCAG 2.2 AA. Prompt design proper is session 3.
+- Minimal Tailwind kept on the form for legibility; replaced in session 4. Main heading is now "Accessibility Code Reviewer".
+- For the session 2 error list, found along the way: missing env vars (the URL becomes `undefined/chat/completions`); `MODEL_NAME` not matching a loaded model; a body without `source`; `request.json()` typed as `any`; a chunk that is not valid JSON; the browser not checking `response.ok`, so an error page would show as the review.
+- Not handled yet, session 5: the stream reader is never cancelled when the person leaves or cancels.

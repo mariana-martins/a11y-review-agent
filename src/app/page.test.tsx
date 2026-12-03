@@ -1,10 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import Home from "./page";
+import HomePage from "./page";
 
-test("renders the project name as the main heading", () => {
-  render(<Home />);
+test("renders the main heading", () => {
+  render(<HomePage />);
   expect(
-    screen.getByRole("heading", { level: 1, name: "a11y-review-agent" }),
+    screen.getByRole("heading", {
+      level: 1,
+      name: "Accessibility Code Reviewer",
+    }),
   ).toBeDefined();
 });
