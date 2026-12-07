@@ -158,3 +158,7 @@ Decisions so far:
 - Minimal Tailwind kept on the form for legibility; replaced in session 4. Main heading is now "Accessibility Code Reviewer".
 - For the session 2 error list, found along the way: missing env vars (the URL becomes `undefined/chat/completions`); `MODEL_NAME` not matching a loaded model; a body without `source`; `request.json()` typed as `any`; a chunk that is not valid JSON; the browser not checking `response.ok`, so an error page would show as the review.
 - Not handled yet, session 5: the stream reader is never cancelled when the person leaves or cancels.
+
+### Session 2
+
+- Default development model changed to `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`, released early December 2026. Mixture of experts: 35B parameters, about 3B active per token, so it answers fast for its size. First impression: faster than Inkling 8-bit with good review quality. Not measured yet: run the same smoke test (tokens/s, relevant criteria) in session 3, when the models are compared.
