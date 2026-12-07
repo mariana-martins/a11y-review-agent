@@ -1,4 +1,5 @@
 import { type NextRequest } from "next/server";
+import { type AgUiEvent } from "@/features/ag-ui";
 
 const systemPrompt = `
 You are an accessibility code reviewer performing static analysis on HTML or React/JSX source code.
@@ -11,7 +12,7 @@ Rules:
 - If part of a check depends on visual context (such as whether an image needs descriptive alt text or empty alt=""), still report the missing markup requirement and state what the author must verify.
 
 Output:
-- List each concrete violation in the snippet, naming the element/attribute and the relevant WCAG 2.2 AAA criterion.
+- List each concrete violation in the snippet, naming the element/attribute and the relevant WCAG 2.2 AA criterion.
 - If no markup violations appear in the snippet, say so instead of claiming full WCAG compliance.
 `;
 
@@ -51,6 +52,19 @@ export async function POST(request: NextRequest) {
       const encoder = new TextEncoder();
       let buffer = "";
 
+      const threadId = crypto.randomUUID();
+      const runId = crypto.randomUUID();
+      const messageId = crypto.randomUUID();
+
+      function sendEvent(event: AgUiEvent) {
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify(event)}\n\n`),
+        );
+      }
+
+      sendEvent({ type: "RUN_STARTED", threadId, runId });
+      sendEvent({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -65,17 +79,23 @@ export async function POST(request: NextRequest) {
           if (!trimmedLine.startsWith("data:")) continue;
 
           const data = trimmedLine.replace(/^data:\s*/, "");
-
           if (data === "[DONE]") continue;
 
           const parsed = JSON.parse(data);
           const content = parsed.choices?.[0]?.delta?.content;
 
           if (content) {
-            controller.enqueue(encoder.encode(content));
+            sendEvent({
+              type: "TEXT_MESSAGE_CONTENT",
+              messageId,
+              delta: content,
+            });
           }
         }
       }
+
+      sendEvent({ type: "TEXT_MESSAGE_END", messageId });
+      sendEvent({ type: "RUN_FINISHED", threadId, runId });
 
       controller.close();
     },
@@ -83,7 +103,8 @@ export async function POST(request: NextRequest) {
 
   return new Response(stream, {
     headers: {
-      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
     },
   });
 }

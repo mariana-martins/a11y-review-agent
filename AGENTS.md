@@ -24,11 +24,11 @@ This is a learning project. The goal is a project that works **and** that I can 
 
 Do not write these three for me, not even when I ask in a hurry. Explain, let me write, then critique.
 
-**You may write:** project configuration, deploy configuration, test boilerplate, repetitive types, and CSS I would already know how to write.
+**You may write:** project configuration, deploy configuration, tests, repetitive types, and CSS I would already know how to write.
 
 **New concepts:** before any code, explain how it works and why, without code. Then I write and you critique.
 
-**Hard rule:** no line stays in the project that I cannot explain out loud. If I accept something too quickly, ask me whether I understood it.
+**Hard rule:** no line stays in the project that I cannot explain out loud. If I accept something too quickly, ask me whether I understood it. Exception: tests you write. I check what they cover, not each line.
 
 **When I get stuck or don't know what to write,** climb this ladder one step at a time, and stop as soon as I can continue:
 
