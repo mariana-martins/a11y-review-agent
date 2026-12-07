@@ -68,7 +68,7 @@ Open questions, to answer in this session:
 
 Understand by the end: `AbortController` on the client and on the server.
 
-To evaluate: AG-UI has no cancel event. A connection closed before a terminal event is a "truncated run". Redirecting may fit the same interrupt and resume mechanism as session 3.
+To evaluate: AG-UI has no cancel event, but spec 1.0 adds `RUN_FINISHED` with `outcome: { type: "cancelled" }`, sent by the server when it stops a run on purpose. A client that abandons the stream has a "truncated run", not a cancelled one, and must not invent a `RUN_FINISHED`. Redirecting may fit the same interrupt and resume mechanism as session 3.
 
 - [ ] Cancel on the client
       Done when: the button stops the screen from updating
@@ -123,6 +123,7 @@ Installed on first use, not before, so `package.json` never holds a line nobody 
 
 - Radix Primitives — session 4. Before installing, compare with native `<dialog>` / Popover API and check Radix's maintenance status.
 - `clsx` — session 4, when the first component combines conditional classes. Add `tailwind-merge` only if components accept an external `className`.
+- `@ag-ui/core` — evaluate in session 3, when tool calls and interrupts enter. Requires `zod`. See `docs/adr/0001-ag-ui-without-the-sdk.md`.
 - `lucide-react` — session 4. Decorative icons get `aria-hidden`; icon-only buttons need an accessible name.
 
 ## Session log
@@ -162,3 +163,9 @@ Decisions so far:
 ### Session 2
 
 - Default development model changed to `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`, released early December 2026. Mixture of experts: 35B parameters, about 3B active per token, so it answers fast for its size. First impression: faster than Inkling 8-bit with good review quality. Not measured yet: run the same smoke test (tokens/s, relevant criteria) in session 3, when the models are compared.
+- AG-UI docs checked against spec 1.0 (`@ag-ui/core` 1.0.5, published 2026-11-17). Rules that shape the route: a stream must begin with `RUN_STARTED` or `RUN_ERROR`; nothing follows `RUN_ERROR`; every message must be closed before the run ends; `TEXT_MESSAGE_CONTENT` deltas are non-empty; a 200 response alone is not success; errors before the stream opens are HTTP errors, errors after are `RUN_ERROR` in the stream; the SSE consumer ignores `event:`, `id:`, `retry:` and comment lines such as `: keepalive`. Reasoning events are `REASONING_*`; `THINKING_*` is deprecated.
+- The spec's request body is `RunAgentInput` (thread, run, messages, tools, state). The route keeps `{ source }` for now: this page is its only client. Revisit in session 3, when threads and resume need `threadId`.
+- AG-UI events typed by hand in `src/features/ag-ui/`, without the SDK packages; the request body stays `{ source }`. Recorded in ADR 0001.
+- Review state machine drafted before the reducer: `idle`, `starting`, `streaming`, `done`, `truncated`, `error`. Actions: `SUBMIT`, `REQUEST_FAILED`, the six AG-UI events, and `STREAM_CLOSED`, sent by the loop on every close; the current state decides whether the close is normal or a truncated run. Partial text stays on `error` and `truncated`, so work the person was already reading never disappears.
+- `reviewReducer` written in `src/features/review/reviewReducer.ts`, with one test per table cell in `reviewReducer.test.ts`. Change from the table: when reading the stream fails mid-run, the loop dispatches `STREAM_CLOSED`, not `REQUEST_FAILED`, so a dropped connection is a truncated run however the browser reports it.
+- A malformed event line ends the reading and the run becomes `truncated`, rather than skipping the line and reading on. The reader is still not cancelled when that happens: session 5.
