@@ -11,7 +11,7 @@ Rules:
 - If part of a check depends on visual context (such as whether an image needs descriptive alt text or empty alt=""), still report the missing markup requirement and state what the author must verify.
 
 Output:
-- List each concrete violation in the snippet, naming the element/attribute and the relevant WCAG 2.2 AAA criterion.
+- List each concrete violation in the snippet, naming the element/attribute and the relevant WCAG 2.2 AA criterion.
 - If no markup violations appear in the snippet, say so instead of claiming full WCAG compliance.
 `;
 
