@@ -29,7 +29,7 @@ Understand by the end: streaming end to end, and why the key stays on the server
 
 Understand by the end: the AG-UI event model, and the failure taxonomy, which is what separates a demo from a product.
 
-- [ ] Make the route emit AG-UI events instead of raw text
+- [x] Make the route emit AG-UI events instead of raw text
       Done when: the stream is a sequence of AG-UI events, from `RUN_STARTED` to `RUN_FINISHED` or `RUN_ERROR`, and you can explain each one out loud
 
 - [ ] List the possible errors and what each one should tell the person
