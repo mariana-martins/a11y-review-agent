@@ -4,11 +4,30 @@ import { useReducer, useState, type SubmitEvent } from "react";
 import { type AgUiEvent } from "@/features/ag-ui";
 import { initialReviewState, reviewReducer } from "./reviewReducer";
 
+type ErrorBody = {
+  code?: string;
+  message: string;
+};
+
+function isErrorBody(value: unknown): value is ErrorBody {
+  if (typeof value !== "object" || value === null || !("message" in value)) {
+    return false;
+  }
+
+  const candidate = value as { code?: unknown; message?: unknown };
+  const hasValidMessage = typeof candidate.message === "string";
+  const hasValidCode =
+    candidate.code === undefined || typeof candidate.code === "string";
+
+  return hasValidMessage && hasValidCode;
+}
+
 export function CodeReviewer() {
   const [source, setSource] = useState("");
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
 
   const isRunning = state.status === "starting" || state.status === "streaming";
+  const isIncomplete = state.status === "error" || state.status === "truncated";
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -16,6 +35,7 @@ export function CodeReviewer() {
 
     dispatch({ type: "SUBMIT" });
 
+    // 1. Initial connection (failure here -> REQUEST_FAILED with NETWORK_ERROR)
     let response: Response;
     try {
       response = await fetch("/api/review", {
@@ -34,11 +54,28 @@ export function CodeReviewer() {
       return;
     }
 
+    // 2. HTTP response validation: read structured { code, message } when available,
+    //    or fall back to HTTP_ERROR if the body cannot be parsed as JSON.
     if (!response.ok) {
+      let code = "HTTP_ERROR";
+      let message = `Server returned HTTP ${response.status}.`;
+
+      try {
+        const errorBody: unknown = await response.json();
+        if (isErrorBody(errorBody)) {
+          message = errorBody.message;
+          if (errorBody.code) {
+            code = errorBody.code;
+          }
+        }
+      } catch {
+        // Non-JSON error body keeps HTTP_ERROR
+      }
+
       dispatch({
         type: "REQUEST_FAILED",
-        code: "HTTP_ERROR",
-        message: `Server returned HTTP ${response.status}.`,
+        code,
+        message,
       });
       return;
     }
@@ -47,11 +84,12 @@ export function CodeReviewer() {
       dispatch({
         type: "REQUEST_FAILED",
         code: "EMPTY_BODY",
-        message: "Server returned an empty response body.",
+        message: "The server returned an empty response.",
       });
       return;
     }
 
+    // 3. SSE line reading with buffer (clean end OR read()/parse failure -> STREAM_CLOSED)
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -71,12 +109,15 @@ export function CodeReviewer() {
           if (!trimmedLine.startsWith("data:")) continue;
 
           const data = trimmedLine.replace(/^data:\s*/, "");
+          // Fail fast on malformed JSON: abort the stream into `truncated`
+          // rather than silently dropping potentially critical review deltas.
           const agUiEvent = JSON.parse(data) as AgUiEvent;
           dispatch(agUiEvent);
         }
       }
     } catch {
-      // // Network drop or malformed JSON aborts the stream and falls through to STREAM_CLOSED
+      // Network drop or malformed JSON aborts the stream and falls through to STREAM_CLOSED
+      await reader.cancel().catch(() => {});
     }
 
     dispatch({ type: "STREAM_CLOSED" });
@@ -118,10 +159,11 @@ export function CodeReviewer() {
           role="alert"
           className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800"
         >
-          <p className="font-semibold">
-            Review failed {state.code ? `(${state.code})` : ""}
+          <p className="font-semibold">Review failed</p>
+          <p className="mt-1">
+            {state.message}
+            {state.text ? " The review below is incomplete." : ""}
           </p>
-          <p className="mt-1">{state.message}</p>
         </div>
       )}
 
@@ -133,8 +175,8 @@ export function CodeReviewer() {
           <p className="font-semibold">Incomplete response</p>
           <p className="mt-1">
             {state.text
-              ? "The connection closed before the review finished."
-              : "The server closed the connection before sending any response."}
+              ? "The connection closed before the review finished. The review below is incomplete."
+              : "The connection closed before any response arrived."}
           </p>
         </div>
       )}
@@ -142,7 +184,7 @@ export function CodeReviewer() {
       {"text" in state && state.text && (
         <div className="space-y-2 rounded-md border border-gray-200 bg-gray-50 p-4">
           <h2 className="text-base font-semibold text-gray-900">
-            Review result
+            {isIncomplete ? "Partial review result" : "Review result"}
           </h2>
           <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap text-gray-800">
             {state.text}
