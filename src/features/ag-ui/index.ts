@@ -1,9 +1,17 @@
 export type {
   AgUiEvent,
+  Interrupt,
+  ResumeEntry,
   RunErrorEvent,
   RunFinishedEvent,
+  RunFinishedOutcome,
   RunStartedEvent,
+  StepFinishedEvent,
+  StepStartedEvent,
   TextMessageContentEvent,
   TextMessageEndEvent,
   TextMessageStartEvent,
+  ToolCallArgsEvent,
+  ToolCallEndEvent,
+  ToolCallStartEvent,
 } from "./events";
