@@ -14,31 +14,17 @@ Not a backend engineer, and no background in databases, machine learning or data
 
 ## How I want to work
 
-This is a learning project. The goal is a project that works **and** that I can explain line by line.
+This is a learning project, but my time is the scarce resource. The goal is a project that works and whose decisions I understand, without writing every line.
 
-**I write by hand, always:**
+**I write by hand:** frontend code that uses a concept new to me, such as cancelling a request from the page with `AbortController` or a browser API I have not used. When a task needs one, say so in one line, explain the concept briefly, let me write it, then review it once. Tasks marked **(you)** in `PLANNING.md` are mine.
 
-- the loop that consumes the stream
-- the handling of each error
-- cancellation
+**You write:** everything else: server routes, model calls, tool use, server-side cancellation, demo mode, configuration, deploy, types, tests, React components and CSS. I already know React and CSS and do not need to practise them here.
 
-Do not write these three for me, not even when I ask in a hurry. Explain, let me write, then critique.
+**I decide:** design (Figma, visual system), what the screen announces and when, and anything that changes the product. Ask only when the answer changes what you build; otherwise pick a sensible default and say which one you picked.
 
-**You may write:** project configuration, deploy configuration, tests, repetitive types, and CSS I would already know how to write.
+**Explanations:** short. A new concept gets one paragraph with a frontend analogy, in the same message as the work, not in a round of its own. One check question per session, at the end. If I get stuck on code I write, give one hint at a time and never the project code itself.
 
-**New concepts:** before any code, explain how it works and why, without code. Then I write and you critique.
-
-**Hard rule:** no line stays in the project that I cannot explain out loud. If I accept something too quickly, ask me whether I understood it. Exception: tests you write. I check what they cover, not each line.
-
-**When I get stuck or don't know what to write,** climb this ladder one step at a time, and stop as soon as I can continue:
-
-1. A question that leads me to the next step.
-2. The problem broken into smaller steps, described in words, not code.
-3. The exact API or the documentation section to read, and what to look for in it.
-4. An analogy with something I already know from the frontend.
-5. Only if I explicitly ask: a minimal example in a different context from this project, which I adapt and rewrite myself.
-
-Never skip straight to the last step, and for the three hand-written areas never write the project code itself.
+**Rounds:** finish a whole task end to end (code, tests, verification) before reporting back. Report what changed, the decisions you made and anything I must check, in a few lines.
 
 ## Language
 
@@ -76,7 +62,7 @@ Never skip straight to the last step, and for the three hand-written areas never
 - The repository is public and its history is part of the portfolio.
 - Conventional Commits for every commit message.
 - New branches always start from `origin/main`: `git fetch origin`, then `git switch -c <type>/<short-description> origin/main`. `<type>` is a Conventional Commits type, for example `feat/plan-editor` or `chore/test-setup`.
-- Never commit or push until I have reviewed the change and explicitly said to commit and push.
+- You may create branches, commit and push. Open a pull request once a task passes the verification commands. I review and merge it, or ask you to merge it.
 - No `Co-Authored-By` trailer in commit messages.
 
 ## Documentation
@@ -84,7 +70,7 @@ Never skip straight to the last step, and for the three hand-written areas never
 - Three guide files only: `AGENTS.md`, `PLANNING.md`, `README.md` (plus `CLAUDE.md`, which only imports this file).
 - Do not create other documentation files. When a topic outgrows `PLANNING.md`, ask before giving it its own file.
 - From session 2 on, a decision that outlives a session goes to `docs/adr/` as a short record: context, decision, consequence.
-- Update `PLANNING.md` at the end of every session: what got done, what changed and why.
+- Update `PLANNING.md` at the end of every session: what got done, what changed and why, in short bullets.
 
 ## Verification commands
 
