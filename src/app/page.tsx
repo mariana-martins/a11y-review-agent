@@ -12,8 +12,9 @@ export default function HomePage() {
             Accessibility Code Reviewer
           </h1>
           <p className="mt-2 text-sm text-slate-600">
-            Paste your HTML or React/JSX snippet below to inspect missing
-            attributes, semantics, ARIA roles, and structural issues.
+            Paste an HTML or React/JSX snippet. The model proposes a review
+            plan, one WCAG criterion per step; remove the steps you do not need,
+            then run the review.
           </p>
         </div>
       </header>
