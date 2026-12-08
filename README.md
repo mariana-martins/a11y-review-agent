@@ -9,18 +9,79 @@ The reviewer is the vehicle. The point is four interaction patterns for AI inter
 3. Errors early and cheap instead of at the end
 4. Interruption and redirection mid-run
 
-Work in progress. See [`PLANNING.md`](PLANNING.md) for where it stands.
+## Status
+
+Work in progress, built in seven sessions. [`PLANNING.md`](PLANNING.md) says where it stands and why each decision was made.
+
+What works today:
+
+- Paste HTML or JSX and get a WCAG 2.2 AA review that streams in as the model writes it.
+- The server speaks [AG-UI](https://docs.ag-ui.com/), an open protocol for agent events, so the page knows when a run starts, when text arrives, and how it ends.
+- Every failure ends in its own state, and none leaves the screen stuck: invalid input, a misconfigured server, a model server that is down, slow, silent or cut off, and a connection that drops mid-review. Text already received stays on screen, marked as partial.
+
+Not yet: the editable plan (session 3), the designed interface (session 4), interruption (session 5) and the public demo (session 7).
+
+## How it works
+
+```text
+Browser                          Next.js route                       Model server
+CodeReviewer ── POST { source } ──▶ /api/review ── chat completion ──▶ OpenAI-compatible
+reviewReducer ◀── AG-UI events ──── translates the ◀── SSE chunks ───── (local in development)
+                  over SSE          model's stream
+```
+
+- **Route** (`src/app/api/review/route.ts`): adds the system prompt and model name on the server, calls the model, and turns its stream into AG-UI events: `RUN_STARTED`, `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END`, then `RUN_FINISHED` or `RUN_ERROR`. Errors before the stream opens are HTTP responses with a `{ code, message }` body. Two timers guard the model: 30 s for it to answer, 45 s of silence once it streams.
+- **Page** (`src/features/review/`): reads the event stream line by line and feeds each event to a `useReducer` state machine: `idle`, `starting`, `streaming`, `done`, `error`, `truncated`. A stream that closes without a final event is `truncated`, never mistaken for success.
+
+The full error list, with what triggers each case and what the person reads, is in [`PLANNING.md`](PLANNING.md#error-list).
 
 ## Run locally
 
-Requires Node.js 24 or later.
+Requires:
+
+- Node.js 24 or later
+- An OpenAI-compatible model server listening on `127.0.0.1`. Development uses [`mlx-serve`](https://mlxserve.com/) on Apple silicon; any server with a streaming `/chat/completions` endpoint works.
 
 ```bash
 npm install
+cp .env.example .env.local   # then set the model server URL and model name
 npm run dev
 ```
 
-Open http://localhost:3000.
+Start the model server, then open http://127.0.0.1:3000.
+
+`.env.local` is git-ignored. It holds two values:
+
+| Variable         | Example                    | What it is                                         |
+| ---------------- | -------------------------- | -------------------------------------------------- |
+| `MODEL_BASE_URL` | `http://127.0.0.1:8080/v1` | Base URL of the model server, up to `/v1`          |
+| `MODEL_NAME`     | `your-model-id`            | The model id, exactly as the model server lists it |
+
+If either is missing, or the server is down, the page says which and what to check.
+
+## Scripts
+
+| Command                | What it does                                                 |
+| ---------------------- | ------------------------------------------------------------ |
+| `npm run dev`          | Development server on `127.0.0.1:3000`                       |
+| `npm test`             | Unit and component tests (Vitest, Testing Library)           |
+| `npm run test:e2e`     | End-to-end tests with an axe accessibility scan (Playwright) |
+| `npm run typecheck`    | TypeScript, no output                                        |
+| `npm run lint`         | ESLint                                                       |
+| `npm run format:check` | Prettier                                                     |
+| `npm run build`        | Production build                                             |
+
+The route's tests replace the model server with a fake one and cover every row of the error list, timers included.
+
+## Accessibility testing
+
+axe runs in the end-to-end tests, but it catches only part of WCAG. Passing it does not make the page accessible: every interface change is also tested by hand with a screen reader.
+
+## Documentation
+
+- [`PLANNING.md`](PLANNING.md): the seven sessions, their "done when" criteria, the error list and a log of decisions
+- [`AGENTS.md`](AGENTS.md): conventions for the coding agents that work in this repository
+- [`docs/adr/`](docs/adr/): decisions that outlive a session, such as [speaking AG-UI without the SDK](docs/adr/0001-ag-ui-without-the-sdk.md)
 
 ## Demo mode
 

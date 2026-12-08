@@ -1,6 +1,7 @@
 import { type AgUiEvent } from "@/features/ag-ui";
 
-export type RequestFailedCode = "NETWORK_ERROR" | "HTTP_ERROR" | "EMPTY_BODY";
+export type RequestFailedCode =
+  "NETWORK_ERROR" | "HTTP_ERROR" | "EMPTY_BODY" | (string & {});
 
 export type ReviewState =
   | { status: "idle" }
