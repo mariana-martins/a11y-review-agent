@@ -1,5 +1,9 @@
 import { type AgUiEvent } from "@/features/ag-ui";
-import { type Finding } from "@/features/findings";
+import {
+  type Finding,
+  REPORT_FINDINGS_TOOL,
+  parseFindings,
+} from "@/features/findings";
 import {
   PLAN_APPROVAL_INTERRUPT,
   PROPOSE_PLAN_TOOL,
@@ -269,9 +273,67 @@ function reviewingReducer(
         results: withResult(action.stepName, { status: "running" }),
       };
 
-    // TOOL_CALL_START, TOOL_CALL_ARGS and TOOL_CALL_END: your piece. The
-    // tests in reviewReducer.test.ts, under "report_findings tool calls",
-    // say what each one does.
+    case "TOOL_CALL_START": {
+      if (
+        !state.started ||
+        state.currentStepId === null ||
+        state.toolCall !== null ||
+        action.toolCallName !== REPORT_FINDINGS_TOOL ||
+        state.results[state.currentStepId]?.findings !== null
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        toolCall: { id: action.toolCallId, args: "" },
+      };
+    }
+
+    case "TOOL_CALL_ARGS": {
+      if (state.toolCall?.id !== action.toolCallId) {
+        return state;
+      }
+      return {
+        ...state,
+        toolCall: {
+          ...state.toolCall,
+          args: state.toolCall.args + action.delta,
+        },
+      };
+    }
+
+    case "TOOL_CALL_END": {
+      if (
+        state.currentStepId === null ||
+        state.toolCall?.id !== action.toolCallId
+      ) {
+        return state;
+      }
+
+      let args: unknown = null;
+      try {
+        args = JSON.parse(state.toolCall.args);
+      } catch {
+        // parseFindings(null) returns null and triggers FINDINGS_INVALID below.
+      }
+
+      const findings = parseFindings(args);
+      if (!findings) {
+        return {
+          status: "error",
+          phase: "review",
+          code: "FINDINGS_INVALID",
+          message: "The findings could not be read. Try again.",
+          ...review,
+        };
+      }
+
+      return {
+        ...state,
+        toolCall: null,
+        results: withResult(state.currentStepId, { findings }),
+      };
+    }
 
     case "STEP_FINISHED":
       if (action.stepName !== state.currentStepId) return state;
