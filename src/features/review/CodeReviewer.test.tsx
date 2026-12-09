@@ -448,6 +448,49 @@ describe("the review", () => {
   });
 });
 
+describe("an empty source", () => {
+  test.each([
+    ["empty", ""],
+    ["only whitespace", "  \n\t "],
+  ])(
+    "%s: sends nothing, marks the field invalid with the reason, and focuses it",
+    (_name, value) => {
+      const fetchMock = mockFetch();
+      render(<CodeReviewer />);
+      const field = screen.getByLabelText("Source code to inspect");
+      fireEvent.change(field, { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Plan review" }));
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(field.getAttribute("aria-invalid")).toBe("true");
+      expect(
+        document.getElementById(field.getAttribute("aria-describedby") ?? "")
+          ?.textContent,
+      ).toBe("Paste some HTML or JSX code before starting a review.");
+      expect(document.activeElement).toBe(field);
+    },
+  );
+
+  test("typing code clears the error, and whitespace alone does not", () => {
+    mockFetch();
+    render(<CodeReviewer />);
+    const field = screen.getByLabelText("Source code to inspect");
+    fireEvent.click(screen.getByRole("button", { name: "Plan review" }));
+
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+
+    fireEvent.change(field, { target: { value: "<img>" } });
+    expect(field.hasAttribute("aria-invalid")).toBe(false);
+    expect(field.hasAttribute("aria-describedby")).toBe(false);
+    expect(
+      screen.queryByText(
+        "Paste some HTML or JSX code before starting a review.",
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("failures before or during the plan", () => {
   test("11. a route that cannot be reached shows an alert", async () => {
     mockFetch(new TypeError("Failed to fetch"));

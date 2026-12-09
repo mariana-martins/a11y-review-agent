@@ -27,8 +27,11 @@ export function CodeReviewer() {
   // The source the plan was made for: the review must use the same one,
   // even if the textarea changes in between.
   const [plannedSource, setPlannedSource] = useState("");
+  // Set when the person submits an empty source; cleared once they type code.
+  const [sourceMissing, setSourceMissing] = useState(false);
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
 
+  const sourceRef = useRef<HTMLTextAreaElement>(null);
   const planHeadingRef = useRef<HTMLHeadingElement>(null);
   const removeButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   // Where focus goes after the next render: a step id, or the plan heading.
@@ -51,6 +54,12 @@ export function CodeReviewer() {
   async function handlePlan(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (isBusy) return;
+    // Nothing to review: say so on the field and send nothing.
+    if (source.trim() === "") {
+      setSourceMissing(true);
+      sourceRef.current?.focus();
+      return;
+    }
     setPlannedSource(source);
     dispatch({ type: "PLAN_REQUESTED" });
     // When the plan arrives, move focus to it.
@@ -97,14 +106,25 @@ export function CodeReviewer() {
             Source code to inspect
           </label>
           <textarea
+            ref={sourceRef}
             id="source-code"
             name="source"
             rows={10}
             value={source}
-            onChange={(event) => setSource(event.target.value)}
+            onChange={(event) => {
+              setSource(event.target.value);
+              if (event.target.value.trim() !== "") setSourceMissing(false);
+            }}
+            aria-invalid={sourceMissing || undefined}
+            aria-describedby={sourceMissing ? "source-error" : undefined}
             placeholder="Paste your HTML or React/JSX code here..."
-            className="w-full rounded-md border border-gray-300 bg-white p-3 font-mono text-sm text-gray-900 shadow-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-600 focus:outline-hidden"
+            className="w-full rounded-md border border-gray-300 bg-white p-3 font-mono text-sm text-gray-900 shadow-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-600 focus:outline-hidden aria-invalid:border-red-700"
           />
+          {sourceMissing && (
+            <p id="source-error" className="text-sm text-red-800">
+              Paste some HTML or JSX code before starting a review.
+            </p>
+          )}
         </div>
 
         <button
