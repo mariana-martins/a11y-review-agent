@@ -7,6 +7,7 @@ import {
   useState,
   type SubmitEvent,
 } from "react";
+import { type Finding } from "@/features/findings";
 import { PLAN_APPROVAL_INTERRUPT } from "@/features/plan";
 import {
   initialReviewState,
@@ -195,9 +196,10 @@ export function CodeReviewer() {
   );
 }
 
-const hasText = (state: ReviewState) =>
+// True once any step has reported, even with no findings.
+const hasResults = (state: ReviewState) =>
   "results" in state &&
-  Object.values(state.results).some((result) => result.text !== "");
+  Object.values(state.results).some((result) => result.findings !== null);
 
 function Alert({ state }: { state: ReviewState }) {
   if (state.status === "error") {
@@ -211,7 +213,7 @@ function Alert({ state }: { state: ReviewState }) {
         </p>
         <p className="mt-1">
           {state.message}
-          {hasText(state) ? " The review below is incomplete." : ""}
+          {hasResults(state) ? " The review below is incomplete." : ""}
         </p>
       </div>
     );
@@ -227,7 +229,7 @@ function Alert({ state }: { state: ReviewState }) {
         <p className="mt-1">
           {state.phase === "plan"
             ? "The connection closed before the plan arrived."
-            : hasText(state)
+            : hasResults(state)
               ? "The connection closed before the review finished. The review below is incomplete."
               : "The connection closed before any response arrived."}
         </p>
@@ -271,15 +273,46 @@ function Results({ state }: { state: ReviewState }) {
               <p className="text-xs text-gray-600">
                 {STATUS_LABEL[result.status]}
               </p>
-              {result.text !== "" && (
-                <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap text-gray-800">
-                  {result.text}
-                </pre>
+              {result.findings !== null && (
+                <FindingList findings={result.findings} />
               )}
             </li>
           );
         })}
       </ol>
     </section>
+  );
+}
+
+const CERTAINTY_LABEL = {
+  fails: "Fails",
+  needs_check: "Needs check",
+} as const;
+
+// A plain list until the visual design lands.
+function FindingList({ findings }: { findings: Finding[] }) {
+  if (findings.length === 0) {
+    return (
+      <p className="text-sm text-gray-800">None found for this criterion.</p>
+    );
+  }
+  return (
+    <ul className="space-y-3">
+      {findings.map((finding, index) => (
+        <li key={index} className="space-y-1 text-sm text-gray-800">
+          <p>
+            <span className="font-semibold">
+              {CERTAINTY_LABEL[finding.certainty]}:
+            </span>{" "}
+            <code className="font-mono">{finding.element}</code>
+          </p>
+          <p>{finding.why}</p>
+          <pre className="overflow-x-auto rounded-sm bg-white p-2 font-mono text-xs whitespace-pre-wrap">
+            <code>{finding.fix}</code>
+          </pre>
+          {finding.verify && <p>Verify: {finding.verify}</p>}
+        </li>
+      ))}
+    </ul>
   );
 }

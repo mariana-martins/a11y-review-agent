@@ -1,4 +1,5 @@
 import { type AgUiEvent } from "@/features/ag-ui";
+import { type Finding } from "@/features/findings";
 import {
   PLAN_APPROVAL_INTERRUPT,
   PROPOSE_PLAN_TOOL,
@@ -15,7 +16,8 @@ import {
 //   planning / reviewing ─STREAM_CLOSED─▶ truncated
 //   any state but planning and reviewing ─PLAN_REQUESTED─▶ planning
 //
-// Text received before an error or a cut stays in the state.
+// Each review step reports its findings through one report_findings tool
+// call. Findings received before an error or a cut stay in the state.
 
 export type RequestFailedCode =
   | "NETWORK_ERROR"
@@ -27,7 +29,9 @@ export type RequestFailedCode =
 
 export type StepResult = {
   status: "pending" | "running" | "done";
-  text: string;
+  // null until the step's report_findings call ends. [] means the model
+  // found no issue for this criterion.
+  findings: Finding[] | null;
 };
 
 export type Phase = "plan" | "review";
@@ -47,7 +51,9 @@ export type ReviewState =
       threadId: string;
       started: boolean;
       currentStepId: string | null;
-      openMessageId: string | null;
+      // The current step's report_findings call while it is open: its id and
+      // the arguments received so far. null outside a call.
+      toolCall: { id: string; args: string } | null;
     } & Review)
   | ({ status: "done" } & Review)
   | ({ status: "truncated"; phase: Phase } & Review)
@@ -217,10 +223,13 @@ function planReadyReducer(
         threadId: state.threadId,
         started: false,
         currentStepId: null,
-        openMessageId: null,
+        toolCall: null,
         steps: state.steps,
         results: Object.fromEntries(
-          state.steps.map((step) => [step.id, { status: "pending", text: "" }]),
+          state.steps.map((step) => [
+            step.id,
+            { status: "pending", findings: null },
+          ]),
         ),
       };
 
@@ -260,35 +269,17 @@ function reviewingReducer(
         results: withResult(action.stepName, { status: "running" }),
       };
 
-    case "TEXT_MESSAGE_START":
-      if (state.currentStepId === null || state.openMessageId !== null) {
-        return state;
-      }
-      return { ...state, openMessageId: action.messageId };
-
-    case "TEXT_MESSAGE_CONTENT": {
-      const stepId = state.currentStepId;
-      if (stepId === null || action.messageId !== state.openMessageId) {
-        return state;
-      }
-      return {
-        ...state,
-        results: withResult(stepId, {
-          text: state.results[stepId].text + action.delta,
-        }),
-      };
-    }
-
-    case "TEXT_MESSAGE_END":
-      if (action.messageId !== state.openMessageId) return state;
-      return { ...state, openMessageId: null };
+    // TOOL_CALL_START, TOOL_CALL_ARGS and TOOL_CALL_END: your piece. The
+    // tests in reviewReducer.test.ts, under "report_findings tool calls",
+    // say what each one does.
 
     case "STEP_FINISHED":
       if (action.stepName !== state.currentStepId) return state;
       return {
         ...state,
         currentStepId: null,
-        openMessageId: null,
+        // A call that never ended is dropped: its arguments are incomplete.
+        toolCall: null,
         results: withResult(action.stepName, { status: "done" }),
       };
 
