@@ -4,7 +4,7 @@ Seven sessions. Each task has a "done when" criterion; a task is done only when 
 
 Status: `[ ]` not started · `[~]` in progress · `[x]` done
 
-Tasks marked **(you)** are mine: design, manual testing, writing, and frontend code that uses a concept new to me. The agent writes the rest (see `AGENTS.md`).
+Tasks marked **(you)** are mine: design, manual testing, writing, and frontend code that uses a concept new to me. Each session I also write one connecting piece, chosen in the session map, against tests the agent writes first. The agent writes the rest (see `AGENTS.md`).
 
 At the end of every session, update this file: what got done, what changed and why.
 
@@ -222,4 +222,4 @@ Decisions so far:
 - Model streaming moved to `src/app/api/review/model.ts` (one call, read as chunks, every failure as a code), prompts to `prompts.ts`. The error codes and timers are unchanged; errors in a later step become `RUN_ERROR`, since the stream is already open.
 - Page: the reducer gained `planning`, `plan_ready` and `reviewing`, with results per step. Removing a step moves focus to the next step's Remove button, else the previous one, else the plan heading; the plan heading takes focus when the plan arrives. Announcements stay for session 6.
 - Model measured on the plan request: prompt read at ~1650 tokens/s, output at ~22 tokens/s; a plan takes about 20 s, most of it reasoning; a two-step review took 22 s. The other models were not compared: only this one is loaded.
-- Workflow: the agent wrote the whole session under the new rules.
+- Workflow: the agent wrote the whole session under the new rules and reported it as a summary, which was too abstract to learn from. Adjusted in `AGENTS.md`: each session now starts with a visual map of the flow with example data, has two or three checkpoints, and I write one connecting piece against tests written first.
