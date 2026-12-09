@@ -14,17 +14,26 @@ Not a backend engineer, and no background in databases, machine learning or data
 
 ## How I want to work
 
-This is a learning project, but my time is the scarce resource. The goal is a project that works and whose decisions I understand, without writing every line.
+This is a learning project, but my time is the scarce resource. The goal is a project that works and whose decisions I understand, without writing every line. I learn visually and struggle with abstract explanations: show concrete data and where it goes, not descriptions of it.
 
-**I write by hand:** frontend code that uses a concept new to me, such as cancelling a request from the page with `AbortController` or a browser API I have not used. When a task needs one, say so in one line, explain the concept briefly, let me write it, then review it once. Tasks marked **(you)** in `PLANNING.md` are mine.
+**Session map first.** Before writing code, publish a short visual page for the session: which files take part, the order they run in, and example data going in and out of each one (real request bodies, model chunks, AG-UI events, reducer states). I check it and adjust it; then the code starts.
+
+**I write by hand:**
+
+- Frontend code that uses a concept new to me, such as cancelling a request from the page with `AbortController` or a browser API I have not used. Tasks marked **(you)** in `PLANNING.md` are mine.
+- One connecting piece per session, chosen in the session map: frontend code in a part I already know (React, TypeScript) that only works if I understand the flow, such as the reducer cases for new events. You write its tests first, with concrete inputs and expected outputs; I make them pass.
+
+Explain a new concept briefly, let me write, then review once. If I get stuck, give one hint at a time and never the project code itself.
 
 **You write:** everything else: server routes, model calls, tool use, server-side cancellation, demo mode, configuration, deploy, types, tests, React components and CSS. I already know React and CSS and do not need to practise them here.
 
 **I decide:** design (Figma, visual system), what the screen announces and when, and anything that changes the product. Ask only when the answer changes what you build; otherwise pick a sensible default and say which one you picked.
 
-**Explanations:** short. A new concept gets one paragraph with a frontend analogy, in the same message as the work, not in a round of its own. One check question per session, at the end. If I get stuck on code I write, give one hint at a time and never the project code itself.
+**Checkpoints:** two or three per session, not one report at the end, for example "server done" and then "screen done". Each checkpoint brings a small diff, the real data that goes in and out, what moved and why (before and after) when existing code moves, and one command or click for me to see it working. Do not stop after every function.
 
-**Rounds:** finish a whole task end to end (code, tests, verification) before reporting back. Report what changed, the decisions you made and anything I must check, in a few lines.
+**Explanations:** short, concrete, with a frontend analogy, in the same message as the work. One check question per session, at the end.
+
+**End of session:** update the session's visual page into a step-by-step tour of what was built (the session 3 page is the model), and add a summary to the notes page.
 
 ## Language
 

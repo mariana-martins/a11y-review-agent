@@ -4,7 +4,7 @@ Seven sessions. Each task has a "done when" criterion; a task is done only when 
 
 Status: `[ ]` not started · `[~]` in progress · `[x]` done
 
-Tasks marked **(you)** are mine: design, manual testing, writing, and frontend code that uses a concept new to me. The agent writes the rest (see `AGENTS.md`).
+Tasks marked **(you)** are mine: design, manual testing, writing, and frontend code that uses a concept new to me. Each session I also write one connecting piece, chosen in the session map, against tests the agent writes first. The agent writes the rest (see `AGENTS.md`).
 
 At the end of every session, update this file: what got done, what changed and why.
 
@@ -208,3 +208,4 @@ Decisions so far:
 - Every case triggered against a running dev server (a fake model server, and the real `mlx-serve`). `mlx-serve` ignores the model name and answers 400 to malformed requests, so only 404 maps to `MODEL_NOT_LOADED`.
 - Messages: the route names the cause; the screen, which knows whether text arrived, marks partial text. Local-only errors name `.env.local` or `mlx-serve`.
 - Workflow changed at the end of the session: the question-and-answer rounds took too long and cost too much. The agent now writes everything except frontend code that uses a concept new to me, explains in one paragraph, asks one check question per session, and opens pull requests on its own. See `AGENTS.md`.
+- Adjusted after session 3, which the agent did end to end: a summary at the end was too abstract to learn from. Each session now starts with a visual map of the flow with example data, has two or three checkpoints, and I write one connecting piece against tests written first.
