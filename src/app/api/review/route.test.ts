@@ -2,6 +2,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { type AgUiEvent } from "@/features/ag-ui";
+import { type Finding } from "@/features/findings";
 import { MAX_STEPS, type PlanStep } from "@/features/plan";
 import { POST } from "./route";
 
@@ -58,18 +59,24 @@ const chunk = (content: string, finishReason: string | null = null) =>
   `data: ${JSON.stringify({
     choices: [{ delta: { content }, finish_reason: finishReason }],
   })}\n\n`;
-const toolChunk = (args: string) =>
+const toolChunk = (
+  args: string,
+  name = "propose_plan",
+  finishReason: string | null = null,
+) =>
   `data: ${JSON.stringify({
     choices: [
       {
         delta: {
-          tool_calls: [
-            { index: 0, function: { name: "propose_plan", arguments: args } },
-          ],
+          tool_calls: [{ index: 0, function: { name, arguments: args } }],
         },
+        finish_reason: finishReason,
       },
     ],
   })}\n\n`;
+// A step's answer: a report_findings tool call with these findings.
+const findingsChunk = (findings: unknown[]) =>
+  toolChunk(JSON.stringify({ findings }), "report_findings");
 const DONE = "data: [DONE]\n\n";
 
 type FetchInit = RequestInit & { signal: AbortSignal };
@@ -203,9 +210,12 @@ async function expectHttpError(
   });
 }
 
-const deltasOf = (events: AgUiEvent[]) =>
+// The findings each step reported, read back from the TOOL_CALL_ARGS events.
+const findingsOf = (events: AgUiEvent[]) =>
   events.flatMap((event) =>
-    event.type === "TEXT_MESSAGE_CONTENT" ? [event.delta] : [],
+    event.type === "TOOL_CALL_ARGS"
+      ? [(JSON.parse(event.delta) as { findings: Finding[] }).findings]
+      : [],
   );
 
 beforeEach(() => {
@@ -462,24 +472,38 @@ describe("plan run: the model proposes the steps through a tool call", () => {
 });
 
 describe("review run: one model request per approved step", () => {
-  // Answers each step's request in turn with the given text.
+  const MISSING_ALT: Finding = {
+    element: '<img src="a.png">',
+    why: "Screen readers announce the file name or nothing.",
+    fix: '<img src="a.png" alt="Company logo">',
+    certainty: "needs_check",
+    verify: 'If the image is decorative, use alt="".',
+  };
+  const NO_ROLE: Finding = {
+    element: "<div onClick>",
+    why: "Screen readers do not announce it as a button.",
+    fix: '<button type="button">',
+    certainty: "fails",
+  };
+
+  // Answers each step's request in turn with the given findings.
   async function answerSteps(
     model: ReturnType<typeof fakeModel>,
-    texts: string[],
+    answers: Finding[][],
   ) {
-    for (const [index, text] of texts.entries()) {
+    for (const [index, findings] of answers.entries()) {
       const call = await model.call(index + 1);
-      if (text !== "") call.send(chunk(text));
+      call.send(findingsChunk(findings));
       call.send(DONE);
       call.close();
     }
   }
 
-  test("walks through the steps in order, each inside STEP_STARTED and STEP_FINISHED", async () => {
+  test("walks through the steps in order, each with a report_findings tool call inside STEP_STARTED and STEP_FINISHED", async () => {
     const model = fakeModel();
     const response = await postReview(reviewBody());
     const eventsPromise = readEvents(response);
-    await answerSteps(model, ["Missing alt.", "No role.", "Not focusable."]);
+    await answerSteps(model, [[MISSING_ALT], [NO_ROLE], []]);
     const events = await eventsPromise;
 
     expectValidRun(events);
@@ -487,32 +511,33 @@ describe("review run: one model request per approved step", () => {
       "RUN_STARTED",
       ...STEPS.flatMap((step) => [
         `STEP_STARTED ${step.id}`,
-        "TEXT_MESSAGE_START",
-        "TEXT_MESSAGE_CONTENT",
-        "TEXT_MESSAGE_END",
+        "TOOL_CALL_START",
+        "TOOL_CALL_ARGS",
+        "TOOL_CALL_END",
         `STEP_FINISHED ${step.id}`,
       ]),
       "RUN_FINISHED",
     ]);
-    expect(deltasOf(events)).toEqual([
-      "Missing alt.",
-      "No role.",
-      "Not focusable.",
-    ]);
+    expect(findingsOf(events)).toEqual([[MISSING_ALT], [NO_ROLE], []]);
     expect(events[0]).toMatchObject({ threadId: THREAD_ID });
     expect(events.at(-1)).toEqual({ ...events[0], type: "RUN_FINISHED" });
 
-    const messageIds = events.flatMap((event) =>
-      event.type === "TEXT_MESSAGE_START" ? [event.messageId] : [],
+    const starts = events.flatMap((event) =>
+      event.type === "TOOL_CALL_START" ? [event] : [],
     );
-    expect(new Set(messageIds).size).toBe(3);
+    expect(starts.map((start) => start.toolCallName)).toEqual([
+      "report_findings",
+      "report_findings",
+      "report_findings",
+    ]);
+    expect(new Set(starts.map((start) => start.toolCallId)).size).toBe(3);
   });
 
-  test("asks the model about each step's criterion and check, and the source", async () => {
+  test("forces a report_findings tool call about each step's criterion and check, and the source", async () => {
     const model = fakeModel();
     const response = await postReview(reviewBody());
     const eventsPromise = readEvents(response);
-    await answerSteps(model, ["a", "b", "c"]);
+    await answerSteps(model, [[], [], []]);
     await eventsPromise;
 
     model.calls.forEach((call, index) => {
@@ -520,7 +545,10 @@ describe("review run: one model request per approved step", () => {
       expect(question).toContain(STEPS[index].criterion);
       expect(question).toContain(STEPS[index].check);
       expect(question).toContain(`<source>\n${SOURCE}\n</source>`);
-      expect(call.body.tools).toBeUndefined();
+      expect(call.body).toMatchObject({
+        tools: [{ function: { name: "report_findings" } }],
+        tool_choice: { function: { name: "report_findings" } },
+      });
     });
   });
 
@@ -529,7 +557,7 @@ describe("review run: one model request per approved step", () => {
     const kept = [STEPS[0], STEPS[2]];
     const response = await postReview(reviewBody(kept));
     const eventsPromise = readEvents(response);
-    await answerSteps(model, ["a", "c"]);
+    await answerSteps(model, [[], []]);
     const events = await eventsPromise;
 
     expect(model.fetchMock).toHaveBeenCalledTimes(2);
@@ -545,19 +573,68 @@ describe("review run: one model request per approved step", () => {
     ).toEqual(["step-1", "step-3"]);
   });
 
-  test("a step without text opens no message", async () => {
+  test("joins arguments split across chunks and ignores reasoning text", async () => {
     const model = fakeModel();
     const response = await postReview(reviewBody([STEPS[0]]));
-    const eventsPromise = readEvents(response);
-    await answerSteps(model, [""]);
+    const call = await model.call(1);
+    const args = JSON.stringify({ findings: [MISSING_ALT] });
+    call.send(chunk("The img has no alt."));
+    call.send(toolChunk(args.slice(0, 25), "report_findings"));
+    call.send(toolChunk(args.slice(25), "report_findings"));
+    call.send(DONE);
+    call.close();
 
-    expect(typesOf(await eventsPromise)).toEqual([
-      "RUN_STARTED",
-      "STEP_STARTED step-1",
-      "STEP_FINISHED step-1",
-      "RUN_FINISHED",
-    ]);
+    expect(findingsOf(await readEvents(response))).toEqual([[MISSING_ALT]]);
   });
+
+  test.each([
+    [
+      "arguments that are not JSON",
+      toolChunk('{"findings": [', "report_findings"),
+    ],
+    ["no findings field", toolChunk("{}", "report_findings")],
+    ["a finding without a fix", findingsChunk([{ ...NO_ROLE, fix: "" }])],
+    [
+      "an unknown certainty",
+      findingsChunk([{ ...NO_ROLE, certainty: "maybe" }]),
+    ],
+    [
+      "needs_check without verify",
+      findingsChunk([{ ...MISSING_ALT, verify: undefined }]),
+    ],
+    ["prose instead of a tool call", chunk("The img has no alt.")],
+  ])(
+    "%s is FINDINGS_INVALID, keeping the steps already done",
+    async (_name, line) => {
+      const model = fakeModel();
+      const response = await postReview(reviewBody());
+      const eventsPromise = readEvents(response);
+      await answerSteps(model, [[MISSING_ALT]]);
+      const second = await model.call(2);
+      second.send(line);
+      second.send(DONE);
+      second.close();
+      const events = await eventsPromise;
+
+      expectRunError(events, "FINDINGS_INVALID");
+      expect(events.at(-1)).toMatchObject({
+        message: expect.stringContaining(STEPS[1].criterion),
+      });
+      expect(typesOf(events)).toEqual([
+        "RUN_STARTED",
+        "STEP_STARTED step-1",
+        "TOOL_CALL_START",
+        "TOOL_CALL_ARGS",
+        "TOOL_CALL_END",
+        "STEP_FINISHED step-1",
+        "STEP_STARTED step-2",
+        "STEP_FINISHED step-2",
+        "RUN_ERROR",
+      ]);
+      expect(findingsOf(events)).toEqual([[MISSING_ALT]]);
+      expect(model.fetchMock).toHaveBeenCalledTimes(2);
+    },
+  );
 
   test("a later step whose request fails ends the run with RUN_ERROR, keeping earlier steps", async () => {
     const model = fakeModel();
@@ -567,7 +644,7 @@ describe("review run: one model request per approved step", () => {
     model.fetchMock.mockImplementationOnce(() =>
       Promise.resolve(new Response("not found", { status: 404 })),
     );
-    first.send(chunk("Missing alt."));
+    first.send(findingsChunk([MISSING_ALT]));
     first.send(DONE);
     first.close();
     const events = await eventsPromise;
@@ -576,9 +653,9 @@ describe("review run: one model request per approved step", () => {
     expect(typesOf(events)).toEqual([
       "RUN_STARTED",
       "STEP_STARTED step-1",
-      "TEXT_MESSAGE_START",
-      "TEXT_MESSAGE_CONTENT",
-      "TEXT_MESSAGE_END",
+      "TOOL_CALL_START",
+      "TOOL_CALL_ARGS",
+      "TOOL_CALL_END",
       "STEP_FINISHED step-1",
       "RUN_ERROR",
     ]);
@@ -586,14 +663,16 @@ describe("review run: one model request per approved step", () => {
 });
 
 describe("7 to 10. failures during the stream end the run with RUN_ERROR", () => {
-  // A review run with a single step: its message and step close before RUN_ERROR.
+  // A review run with a single step. The arguments never complete, so no tool
+  // call is sent: the step closes, then RUN_ERROR.
   const oneStep = reviewBody([STEPS[0]]);
+  const PARTIAL = toolChunk(
+    '{"findings": [{"element": "<img',
+    "report_findings",
+  );
   const closedThenError = [
     "RUN_STARTED",
     "STEP_STARTED step-1",
-    "TEXT_MESSAGE_START",
-    "TEXT_MESSAGE_CONTENT",
-    "TEXT_MESSAGE_END",
     "STEP_FINISHED step-1",
     "RUN_ERROR",
   ];
@@ -605,7 +684,7 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
     const eventsPromise = readEvents(response);
     const call = await model.call(1);
 
-    call.send(chunk("The <img> "));
+    call.send(PARTIAL);
     await vi.advanceTimersByTimeAsync(30_000);
     call.send(": keepalive\n\n");
     await vi.advanceTimersByTimeAsync(14_999);
@@ -628,26 +707,21 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
 
     const events = await eventsPromise;
     expectRunError(events, "MODEL_STALLED");
-    expect(typesOf(events)).toEqual([
-      "RUN_STARTED",
-      "STEP_STARTED step-1",
-      "STEP_FINISHED step-1",
-      "RUN_ERROR",
-    ]);
+    expect(typesOf(events)).toEqual(closedThenError);
   });
 
-  test("7. every data line restarts the 45 s", async () => {
+  test("7. every data line restarts the 45 s, so slow reasoning is not cut", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const model = fakeModel();
     const response = await postReview(oneStep);
     const eventsPromise = readEvents(response);
     const call = await model.call(1);
 
-    call.send(chunk("a"));
+    call.send(chunk("Thinking"));
     await vi.advanceTimersByTimeAsync(40_000);
-    call.send(chunk("b"));
+    call.send(chunk(" about the img."));
     await vi.advanceTimersByTimeAsync(40_000);
-    call.send(chunk("c"));
+    call.send(findingsChunk([]));
     call.send(DONE);
     call.close();
 
@@ -662,9 +736,9 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
     const eventsPromise = readEvents(await pending);
     const call = await model.call(1);
 
-    call.send(chunk("a"));
+    call.send(chunk("Thinking"));
     await vi.advanceTimersByTimeAsync(40_000);
-    call.send(chunk("b"));
+    call.send(findingsChunk([]));
     call.send(DONE);
     call.close();
 
@@ -675,7 +749,7 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    call.send(chunk("The <img> "));
+    call.send(PARTIAL);
     call.drop();
     const events = await readEvents(response);
 
@@ -687,7 +761,7 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    call.send(chunk("The <img> "));
+    call.send(findingsChunk([]));
     call.close();
 
     expectRunError(await readEvents(response), "MODEL_DISCONNECTED");
@@ -697,7 +771,7 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    call.send(chunk("The <img> "));
+    call.send(PARTIAL);
     call.send("data: {not json\n\n");
     const events = await readEvents(response);
 
@@ -706,56 +780,61 @@ describe("7 to 10. failures during the stream end the run with RUN_ERROR", () =>
     expect(call.signal.aborted).toBe(true);
   });
 
-  test('10. finish_reason "length" is MODEL_OUTPUT_LIMIT, after sending the text in the same chunk', async () => {
+  test('10. finish_reason "length" is MODEL_OUTPUT_LIMIT, not FINDINGS_INVALID', async () => {
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    call.send(chunk("The <img> "));
-    call.send(chunk("has no", "length"));
+    call.send(toolChunk('{"findings": [', "report_findings", "length"));
     const events = await readEvents(response);
 
     expectRunError(events, "MODEL_OUTPUT_LIMIT");
-    expect(deltasOf(events)).toEqual(["The <img> ", "has no"]);
+    expect(typesOf(events)).toEqual(closedThenError);
     expect(call.signal.aborted).toBe(true);
   });
 });
 
 describe("reading the model stream", () => {
   const oneStep = reviewBody([STEPS[0]]);
+  const finding: Finding = {
+    element: "<img>",
+    why: "Olá, “alt” is missing.",
+    fix: '<img alt="">',
+    certainty: "fails",
+  };
 
   test("joins a line split across chunks and skips keepalive comments", async () => {
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    const line = chunk("Hello");
+    const line = findingsChunk([finding]);
     call.send(": keepalive\n\n");
     call.send(line.slice(0, 20));
     call.send(line.slice(20));
     call.send(DONE);
     call.close();
 
-    expect(deltasOf(await readEvents(response))).toEqual(["Hello"]);
+    expect(findingsOf(await readEvents(response))).toEqual([[finding]]);
   });
 
   test("keeps a character whose bytes are split across chunks", async () => {
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    const bytes = encoder.encode(chunk("Olá, “alt”"));
+    const bytes = encoder.encode(findingsChunk([finding]));
     const middleOfA = bytes.indexOf(0xc3) + 1;
     call.sendBytes(bytes.slice(0, middleOfA));
     call.sendBytes(bytes.slice(middleOfA));
     call.send(DONE);
     call.close();
 
-    expect(deltasOf(await readEvents(response))).toEqual(["Olá, “alt”"]);
+    expect(findingsOf(await readEvents(response))).toEqual([[finding]]);
   });
 
   test("accepts [DONE] without a trailing newline", async () => {
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
-    call.send(chunk("a"));
+    call.send(findingsChunk([]));
     call.send("data: [DONE]");
     call.close();
 
@@ -766,6 +845,7 @@ describe("reading the model stream", () => {
     const model = fakeModel();
     const response = await postReview(oneStep);
     const call = await model.call(1);
+    call.send(findingsChunk([]));
     call.send(DONE);
     call.close();
     await readEvents(response);

@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type AgUiEvent } from "@/features/ag-ui";
+import { type Finding } from "@/features/findings";
 import { type PlanStep } from "@/features/plan";
 import { CodeReviewer } from "./CodeReviewer";
 
@@ -91,12 +92,34 @@ const planStream = (steps: PlanStep[] = STEPS) =>
     ),
   ]);
 
-// The review run's events for the given steps and texts.
-const stepEvents = (stepId: string, text: string): AgUiEvent[] => [
+// A finding whose "why" is the given text.
+const finding = (why: string): Finding => ({
+  element: "<img>",
+  why,
+  fix: '<img alt="">',
+  certainty: "fails",
+});
+
+// One review step's events: a report_findings tool call inside the step.
+// A string stands for one finding with that "why".
+const stepEvents = (
+  stepId: string,
+  findings: string | Finding[],
+): AgUiEvent[] => [
   { type: "STEP_STARTED", stepName: stepId },
-  { type: "TEXT_MESSAGE_START", messageId: `m-${stepId}`, role: "assistant" },
-  { type: "TEXT_MESSAGE_CONTENT", messageId: `m-${stepId}`, delta: text },
-  { type: "TEXT_MESSAGE_END", messageId: `m-${stepId}` },
+  {
+    type: "TOOL_CALL_START",
+    toolCallId: `f-${stepId}`,
+    toolCallName: "report_findings",
+  },
+  {
+    type: "TOOL_CALL_ARGS",
+    toolCallId: `f-${stepId}`,
+    delta: JSON.stringify({
+      findings: typeof findings === "string" ? [finding(findings)] : findings,
+    }),
+  },
+  { type: "TOOL_CALL_END", toolCallId: `f-${stepId}` },
   { type: "STEP_FINISHED", stepName: stepId },
 ];
 const reviewStarted: AgUiEvent = {
@@ -301,6 +324,53 @@ describe("the review", () => {
     await expectReadyForAnotherRun();
   });
 
+  test("shows each finding's certainty, element, fix and what to verify, and says when there is none", async () => {
+    mockFetch(
+      planStream([STEPS[0], STEPS[1]]),
+      streamResponse([
+        sse(
+          reviewStarted,
+          ...stepEvents("step-1", [
+            {
+              element: '<img src="hero.jpg" alt="">',
+              why: "An empty alt hides the image.",
+              fix: '<img src="hero.jpg" alt="[what the image conveys]">',
+              certainty: "needs_check",
+              verify: "Confirm the image is decorative.",
+            },
+          ]),
+          ...stepEvents("step-2", []),
+          reviewFinished,
+        ),
+      ]),
+    );
+    requestPlan();
+    await planShown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run review (2 steps)" }),
+    );
+
+    await screen.findByRole("heading", { name: "Review result" });
+    const [first, second] = screen
+      .getAllByRole("heading", { level: 3 })
+      .map((heading) => heading.closest("li") as HTMLElement);
+    await waitFor(() =>
+      expect(
+        within(second).getByText("None found for this criterion."),
+      ).toBeDefined(),
+    );
+    expect(first.textContent).toContain(
+      'Needs check: <img src="hero.jpg" alt="">',
+    );
+    expect(first.textContent).toContain("An empty alt hides the image.");
+    expect(first.textContent).toContain(
+      '<img src="hero.jpg" alt="[what the image conveys]">',
+    );
+    expect(first.textContent).toContain(
+      "Verify: Confirm the image is decorative.",
+    );
+  });
+
   test("15. RUN_ERROR mid-review keeps finished steps and marks the result partial", async () => {
     mockFetch(
       planStream(),
@@ -329,7 +399,7 @@ describe("the review", () => {
     await expectReadyForAnotherRun();
   });
 
-  test("14. a review stream that closes early is truncated and keeps the text", async () => {
+  test("14. a review stream that closes early is truncated and keeps the findings", async () => {
     mockFetch(
       planStream(),
       streamResponse([

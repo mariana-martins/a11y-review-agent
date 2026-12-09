@@ -50,13 +50,33 @@ const planEvents = sse(
 const reviewEvents = sse(
   { type: "RUN_STARTED", threadId, runId: "run-2" },
   { type: "STEP_STARTED", stepName: "step-2" },
-  { type: "TEXT_MESSAGE_START", messageId: "m-2", role: "assistant" },
   {
-    type: "TEXT_MESSAGE_CONTENT",
-    messageId: "m-2",
-    delta: "The div has no role.",
+    type: "TOOL_CALL_START",
+    toolCallId: "tool-2",
+    toolCallName: "report_findings",
   },
-  { type: "TEXT_MESSAGE_END", messageId: "m-2" },
+  {
+    type: "TOOL_CALL_ARGS",
+    toolCallId: "tool-2",
+    delta: JSON.stringify({
+      findings: [
+        {
+          element: '<div onClick="go()">Go</div>',
+          why: "The div has no role.",
+          fix: '<button type="button" onClick="go()">Go</button>',
+          certainty: "fails",
+        },
+        {
+          element: '<img src="a.png">',
+          why: "The image may need a text alternative.",
+          fix: '<img src="a.png" alt="[what the image conveys]">',
+          certainty: "needs_check",
+          verify: "Check whether the image is decorative.",
+        },
+      ],
+    }),
+  },
+  { type: "TOOL_CALL_END", toolCallId: "tool-2" },
   { type: "STEP_FINISHED", stepName: "step-2" },
   { type: "RUN_FINISHED", threadId, runId: "run-2" },
 );
@@ -92,6 +112,9 @@ test("plan, remove a step, run the review, with no axe violations along the way"
 
   await page.getByRole("button", { name: "Run review (1 step)" }).click();
   await expect(page.getByText("The div has no role.")).toBeVisible();
+  await expect(
+    page.getByText("Verify: Check whether the image is decorative."),
+  ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Review result" }),
   ).toBeVisible();

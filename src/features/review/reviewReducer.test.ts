@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { type Finding } from "@/features/findings";
 import { type PlanStep } from "@/features/plan";
 import {
   initialReviewState,
@@ -60,20 +61,42 @@ const stepFinished = (stepName: string): ReviewAction => ({
   type: "STEP_FINISHED",
   stepName,
 });
-const messageStart = (messageId: string): ReviewAction => ({
-  type: "TEXT_MESSAGE_START",
-  messageId,
-  role: "assistant",
-});
-const content = (messageId: string, delta: string): ReviewAction => ({
-  type: "TEXT_MESSAGE_CONTENT",
-  messageId,
+
+// A step's report_findings tool call, as the route sends it: START, ARGS, END.
+const findingsStart = (
+  id = "f-1",
+  toolCallName = "report_findings",
+): ReviewAction => ({ type: "TOOL_CALL_START", toolCallId: id, toolCallName });
+const findingsArgs = (delta: string, id = "f-1"): ReviewAction => ({
+  type: "TOOL_CALL_ARGS",
+  toolCallId: id,
   delta,
 });
-const messageEnd = (messageId: string): ReviewAction => ({
-  type: "TEXT_MESSAGE_END",
-  messageId,
+const findingsEnd = (id = "f-1"): ReviewAction => ({
+  type: "TOOL_CALL_END",
+  toolCallId: id,
 });
+const report = (id: string, findings: Finding[]): ReviewAction[] => [
+  findingsStart(id),
+  findingsArgs(JSON.stringify({ findings }), id),
+  findingsEnd(id),
+];
+
+// Findings the local model returned for the session 3 snippet.
+const NO_KEYBOARD: Finding = {
+  element: "<div onClick={save}>Save</div>",
+  why: "A div is not focusable, so keyboard users cannot activate Save.",
+  fix: '<button type="button" onClick={save}>Save</button>',
+  certainty: "fails",
+};
+const EMPTY_ALT: Finding = {
+  element: '<img src="hero.jpg" alt="">',
+  why: "An empty alt hides the image, which is right only if it is decorative.",
+  fix: '<img src="hero.jpg" alt="[what the hero image conveys]">',
+  certainty: "needs_check",
+  verify: "Confirm the hero image is purely decorative.",
+};
+
 const requestFailed: ReviewAction = {
   type: "REQUEST_FAILED",
   code: "MODEL_UNREACHABLE",
@@ -86,7 +109,7 @@ const reviewRequested: ReviewAction = { type: "REVIEW_REQUESTED" };
 const planning = reviewReducer(initialReviewState, planRequested);
 const planReady: ReviewState = { status: "plan_ready", threadId, steps: STEPS };
 const reviewing = reviewReducer(planReady, reviewRequested);
-const pending = { status: "pending", text: "" } as const;
+const pending = { status: "pending", findings: null } as const;
 
 describe("planning", () => {
   test("PLAN_REQUESTED starts planning from idle", () => {
@@ -206,7 +229,7 @@ describe("plan_ready", () => {
       threadId,
       started: false,
       currentStepId: null,
-      openMessageId: null,
+      toolCall: null,
       steps: STEPS,
       results: { "step-1": pending, "step-2": pending },
     });
@@ -233,30 +256,14 @@ describe("reviewing", () => {
   const fullRun: ReviewAction[] = [
     runStarted,
     stepStarted("step-1"),
-    messageStart("m1"),
-    content("m1", "Missing "),
-    content("m1", "alt."),
-    messageEnd("m1"),
+    ...report("f-1", [EMPTY_ALT]),
     stepFinished("step-1"),
     stepStarted("step-2"),
-    messageStart("m2"),
-    content("m2", "No role."),
-    messageEnd("m2"),
+    ...report("f-2", [NO_KEYBOARD]),
     stepFinished("step-2"),
     runFinished,
     streamClosed,
   ];
-
-  test("collects each step's text under its own step and ends done", () => {
-    expect(run(reviewing, ...fullRun)).toEqual({
-      status: "done",
-      steps: STEPS,
-      results: {
-        "step-1": { status: "done", text: "Missing alt." },
-        "step-2": { status: "done", text: "No role." },
-      },
-    });
-  });
 
   test("marks the current step as running", () => {
     expect(run(reviewing, runStarted, stepStarted("step-1"))).toMatchObject({
@@ -268,51 +275,38 @@ describe("reviewing", () => {
   test.each([
     ["a step that is not in the plan", [runStarted, stepStarted("step-9")]],
     ["a step before RUN_STARTED", [stepStarted("step-1")]],
-    [
-      "text outside a step",
-      [runStarted, messageStart("m1"), content("m1", "x")],
-    ],
-    [
-      "text from another message",
-      [
-        runStarted,
-        stepStarted("step-1"),
-        messageStart("m1"),
-        content("m2", "x"),
-      ],
-    ],
   ])("ignores %s", (_name, actions) => {
     const state = run(reviewing, ...(actions as ReviewAction[]));
-    expect(
-      Object.values((state as { results: object }).results),
-    ).not.toContainEqual(expect.objectContaining({ text: "x" }));
-    expect(
-      (state as { results: Record<string, unknown> }).results["step-9"],
-    ).toBeUndefined();
-  });
-
-  test("RUN_ERROR keeps the text of finished and running steps", () => {
-    expect(run(reviewing, ...fullRun.slice(0, 10), runError)).toEqual({
-      status: "error",
-      phase: "review",
-      code: "MODEL_STALLED",
-      message: "The model stopped responding for 45s.",
-      steps: STEPS,
-      results: {
-        "step-1": { status: "done", text: "Missing alt." },
-        "step-2": { status: "running", text: "No role." },
-      },
+    expect(state).toMatchObject({
+      currentStepId: null,
+      results: { "step-1": pending, "step-2": pending },
     });
   });
 
-  test("STREAM_CLOSED before RUN_FINISHED is a truncated review that keeps the text", () => {
-    expect(run(reviewing, ...fullRun.slice(0, 7), streamClosed)).toMatchObject({
-      status: "truncated",
-      phase: "review",
-      results: {
-        "step-1": { status: "done", text: "Missing alt." },
-        "step-2": pending,
-      },
+  test("ignores text messages: findings only come through tool calls", () => {
+    const before = run(reviewing, runStarted, stepStarted("step-1"));
+    const after = run(
+      before,
+      { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "Missing alt." },
+      { type: "TEXT_MESSAGE_END", messageId: "m1" },
+    );
+    expect(after).toBe(before);
+  });
+
+  test("STEP_FINISHED drops a tool call that never ended, leaving no findings", () => {
+    expect(
+      run(
+        reviewing,
+        runStarted,
+        stepStarted("step-1"),
+        findingsStart(),
+        findingsArgs('{"findings": ['),
+        stepFinished("step-1"),
+      ),
+    ).toMatchObject({
+      toolCall: null,
+      results: { "step-1": { status: "done", findings: null } },
     });
   });
 
@@ -323,13 +317,164 @@ describe("reviewing", () => {
       code: "MODEL_UNREACHABLE",
     });
   });
+
+  // These need your TOOL_CALL cases too: they read the findings.
+
+  test("collects each step's findings under its own step and ends done", () => {
+    expect(run(reviewing, ...fullRun)).toEqual({
+      status: "done",
+      steps: STEPS,
+      results: {
+        "step-1": { status: "done", findings: [EMPTY_ALT] },
+        "step-2": { status: "done", findings: [NO_KEYBOARD] },
+      },
+    });
+  });
+
+  test("RUN_ERROR keeps the findings received so far", () => {
+    // Up to step-2's TOOL_CALL_START: step-2 is running, without findings yet.
+    expect(run(reviewing, ...fullRun.slice(0, 7), runError)).toEqual({
+      status: "error",
+      phase: "review",
+      code: "MODEL_STALLED",
+      message: "The model stopped responding for 45s.",
+      steps: STEPS,
+      results: {
+        "step-1": { status: "done", findings: [EMPTY_ALT] },
+        "step-2": { status: "running", findings: null },
+      },
+    });
+  });
+
+  test("STREAM_CLOSED before RUN_FINISHED is a truncated review that keeps the findings", () => {
+    expect(run(reviewing, ...fullRun.slice(0, 6), streamClosed)).toMatchObject({
+      status: "truncated",
+      phase: "review",
+      results: {
+        "step-1": { status: "done", findings: [EMPTY_ALT] },
+        "step-2": pending,
+      },
+    });
+  });
+});
+
+// Your piece: the TOOL_CALL_START, TOOL_CALL_ARGS and TOOL_CALL_END cases in
+// reviewingReducer. Same idea as planningReducer, with two differences: the
+// findings belong to the current step, and they are read at TOOL_CALL_END,
+// not at RUN_FINISHED.
+describe("reviewing: report_findings tool calls", () => {
+  // step-1 is running, no tool call yet.
+  const inStep = run(reviewing, runStarted, stepStarted("step-1"));
+  const args = JSON.stringify({ findings: [EMPTY_ALT] });
+
+  test("TOOL_CALL_START in a running step opens the tool call, with no arguments yet", () => {
+    expect(reviewReducer(inStep, findingsStart("f-1"))).toEqual({
+      ...inStep,
+      toolCall: { id: "f-1", args: "" },
+    });
+  });
+
+  test("TOOL_CALL_ARGS adds each delta to the arguments", () => {
+    expect(
+      run(
+        inStep,
+        findingsStart("f-1"),
+        findingsArgs(args.slice(0, 20), "f-1"),
+        findingsArgs(args.slice(20), "f-1"),
+      ),
+    ).toEqual({ ...inStep, toolCall: { id: "f-1", args } });
+  });
+
+  test("TOOL_CALL_END stores the findings in the current step and closes the tool call", () => {
+    expect(run(inStep, ...report("f-1", [EMPTY_ALT]))).toEqual({
+      ...inStep,
+      toolCall: null,
+      results: {
+        // Still running: STEP_FINISHED is what marks it done.
+        "step-1": { status: "running", findings: [EMPTY_ALT] },
+        "step-2": pending,
+      },
+    });
+  });
+
+  test("an empty list is stored as [], meaning no issue found", () => {
+    expect(run(inStep, ...report("f-1", []))).toMatchObject({
+      results: { "step-1": { status: "running", findings: [] } },
+    });
+  });
+
+  // Each case returns the same state object, unchanged.
+  const open = reviewReducer(inStep, findingsStart("f-1"));
+  const reported = run(inStep, ...report("f-1", [EMPTY_ALT]));
+  test.each<[string, ReviewState, ReviewAction]>([
+    [
+      "TOOL_CALL_START outside a step",
+      run(reviewing, runStarted),
+      findingsStart(),
+    ],
+    [
+      "TOOL_CALL_START for another tool",
+      inStep,
+      findingsStart("f-1", "propose_plan"),
+    ],
+    ["TOOL_CALL_START while a tool call is open", open, findingsStart("f-2")],
+    [
+      "TOOL_CALL_START when the step already has findings",
+      reported,
+      findingsStart("f-2"),
+    ],
+    ["TOOL_CALL_ARGS with no open tool call", inStep, findingsArgs("{}")],
+    ["TOOL_CALL_ARGS from another tool call", open, findingsArgs("{}", "f-2")],
+    ["TOOL_CALL_END with no open tool call", inStep, findingsEnd()],
+    ["TOOL_CALL_END from another tool call", open, findingsEnd("f-2")],
+  ])("ignores %s", (_name, state, action) => {
+    expect(reviewReducer(state, action)).toBe(state);
+  });
+
+  test.each([
+    ["arguments that are not JSON", '{"findings": ['],
+    [
+      "needs_check without verify",
+      JSON.stringify({ findings: [{ ...EMPTY_ALT, verify: undefined }] }),
+    ],
+  ])(
+    "%s are FINDINGS_INVALID, keeping the steps already done",
+    (_name, badArgs) => {
+      const secondStep = run(
+        reviewing,
+        runStarted,
+        stepStarted("step-1"),
+        ...report("f-1", [EMPTY_ALT]),
+        stepFinished("step-1"),
+        stepStarted("step-2"),
+      );
+      expect(
+        run(
+          secondStep,
+          findingsStart("f-2"),
+          findingsArgs(badArgs, "f-2"),
+          findingsEnd("f-2"),
+        ),
+      ).toEqual({
+        status: "error",
+        phase: "review",
+        code: "FINDINGS_INVALID",
+        message: "The findings could not be read. Try again.",
+        steps: STEPS,
+        results: {
+          "step-1": { status: "done", findings: [EMPTY_ALT] },
+          "step-2": { status: "running", findings: null },
+        },
+      });
+    },
+  );
 });
 
 describe("after a run", () => {
   const done: ReviewState = {
     status: "done",
     steps: STEPS,
-    results: { "step-1": { status: "done", text: "a" } },
+    results: { "step-1": { status: "done", findings: [] } },
   };
 
   test("RUN_ERROR after RUN_FINISHED turns the run into a failure", () => {
