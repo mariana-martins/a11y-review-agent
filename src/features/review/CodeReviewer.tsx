@@ -1,131 +1,96 @@
 "use client";
 
-import { useReducer, useState, type SubmitEvent } from "react";
-import { type AgUiEvent } from "@/features/ag-ui";
-import { initialReviewState, reviewReducer } from "./reviewReducer";
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
+import { PLAN_APPROVAL_INTERRUPT } from "@/features/plan";
+import {
+  initialReviewState,
+  reviewReducer,
+  type ReviewState,
+} from "./reviewReducer";
+import { streamRun } from "./streamRun";
 
-type ErrorBody = {
-  code?: string;
-  message: string;
-};
-
-function isErrorBody(value: unknown): value is ErrorBody {
-  if (typeof value !== "object" || value === null || !("message" in value)) {
-    return false;
-  }
-
-  const candidate = value as { code?: unknown; message?: unknown };
-  const hasValidMessage = typeof candidate.message === "string";
-  const hasValidCode =
-    candidate.code === undefined || typeof candidate.code === "string";
-
-  return hasValidMessage && hasValidCode;
-}
+const STATUS_LABEL = {
+  pending: "Waiting",
+  running: "Reviewing...",
+  done: "Done",
+} as const;
 
 export function CodeReviewer() {
   const [source, setSource] = useState("");
+  // The source the plan was made for: the review must use the same one,
+  // even if the textarea changes in between.
+  const [plannedSource, setPlannedSource] = useState("");
   const [state, dispatch] = useReducer(reviewReducer, initialReviewState);
 
-  const isRunning = state.status === "starting" || state.status === "streaming";
-  const isIncomplete = state.status === "error" || state.status === "truncated";
+  const planHeadingRef = useRef<HTMLHeadingElement>(null);
+  const removeButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  // Where focus goes after the next render: a step id, or the plan heading.
+  const pendingFocus = useRef<string | null>(null);
 
-  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  const isBusy = state.status === "planning" || state.status === "reviewing";
+
+  // Runs after each render: once the target is on screen, focus it. Until
+  // then (for example while the plan is still loading) the request waits.
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null) return;
+    const element =
+      removeButtonRefs.current.get(target) ?? planHeadingRef.current;
+    if (!element) return;
+    pendingFocus.current = null;
+    element.focus();
+  }, [state]);
+
+  async function handlePlan(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isRunning) return;
+    if (isBusy) return;
+    setPlannedSource(source);
+    dispatch({ type: "PLAN_REQUESTED" });
+    // When the plan arrives, move focus to it.
+    pendingFocus.current = "plan";
+    await streamRun({ source }, dispatch);
+  }
 
-    dispatch({ type: "SUBMIT" });
+  function handleRemove(stepId: string) {
+    if (state.status !== "plan_ready") return;
+    // Keep keyboard focus in the list: the next step, else the previous one,
+    // else the plan heading.
+    const index = state.steps.findIndex((step) => step.id === stepId);
+    const neighbour = state.steps[index + 1] ?? state.steps[index - 1];
+    pendingFocus.current = neighbour?.id ?? "plan";
+    dispatch({ type: "STEP_REMOVED", stepId });
+  }
 
-    // 1. Initial connection (failure here -> REQUEST_FAILED with NETWORK_ERROR)
-    let response: Response;
-    try {
-      response = await fetch("/api/review", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ source }),
-      });
-    } catch {
-      dispatch({
-        type: "REQUEST_FAILED",
-        code: "NETWORK_ERROR",
-        message: "Could not reach the server. Check your connection.",
-      });
-      return;
-    }
-
-    // 2. HTTP response validation: read structured { code, message } when available,
-    //    or fall back to HTTP_ERROR if the body cannot be parsed as JSON.
-    if (!response.ok) {
-      let code = "HTTP_ERROR";
-      let message = `Server returned HTTP ${response.status}.`;
-
-      try {
-        const errorBody: unknown = await response.json();
-        if (isErrorBody(errorBody)) {
-          message = errorBody.message;
-          if (errorBody.code) {
-            code = errorBody.code;
-          }
-        }
-      } catch {
-        // Non-JSON error body keeps HTTP_ERROR
-      }
-
-      dispatch({
-        type: "REQUEST_FAILED",
-        code,
-        message,
-      });
-      return;
-    }
-
-    if (!response.body) {
-      dispatch({
-        type: "REQUEST_FAILED",
-        code: "EMPTY_BODY",
-        message: "The server returned an empty response.",
-      });
-      return;
-    }
-
-    // 3. SSE line reading with buffer (clean end OR read()/parse failure -> STREAM_CLOSED)
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          const trimmedLine = line.trim();
-          if (!trimmedLine.startsWith("data:")) continue;
-
-          const data = trimmedLine.replace(/^data:\s*/, "");
-          // Fail fast on malformed JSON: abort the stream into `truncated`
-          // rather than silently dropping potentially critical review deltas.
-          const agUiEvent = JSON.parse(data) as AgUiEvent;
-          dispatch(agUiEvent);
-        }
-      }
-    } catch {
-      // Network drop or malformed JSON aborts the stream and falls through to STREAM_CLOSED
-      await reader.cancel().catch(() => {});
-    }
-
-    dispatch({ type: "STREAM_CLOSED" });
+  async function handleRun() {
+    if (state.status !== "plan_ready" || state.steps.length === 0) return;
+    const { threadId, steps } = state;
+    dispatch({ type: "REVIEW_REQUESTED" });
+    // Resume the thread: the answer to the plan interrupt is the edited plan.
+    await streamRun(
+      {
+        source: plannedSource,
+        threadId,
+        resume: [
+          {
+            interruptId: PLAN_APPROVAL_INTERRUPT,
+            status: "resolved",
+            payload: { steps },
+          },
+        ],
+      },
+      dispatch,
+    );
   }
 
   return (
     <section className="mx-auto max-w-3xl space-y-6 p-6">
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handlePlan} className="space-y-4">
         <div className="flex flex-col gap-2">
           <label htmlFor="source-code" className="text-sm font-semibold">
             Source code to inspect
@@ -143,54 +108,178 @@ export function CodeReviewer() {
 
         <button
           type="submit"
-          disabled={isRunning}
+          disabled={isBusy}
           className="cursor-pointer rounded-md bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {isRunning ? "Reviewing..." : "Review accessibility"}
+          {state.status === "planning"
+            ? "Planning..."
+            : state.status === "reviewing"
+              ? "Reviewing..."
+              : "Plan review"}
         </button>
       </form>
 
-      {state.status === "starting" && (
-        <p className="text-sm text-gray-600">Starting analysis...</p>
+      {state.status === "planning" && (
+        <p className="text-sm text-gray-600">
+          Planning the review. The model may think for a while before the plan
+          appears.
+        </p>
       )}
 
-      {state.status === "error" && (
-        <div
-          role="alert"
-          className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800"
-        >
-          <p className="font-semibold">Review failed</p>
-          <p className="mt-1">
-            {state.message}
-            {state.text ? " The review below is incomplete." : ""}
-          </p>
-        </div>
+      <Alert state={state} />
+
+      {state.status === "plan_ready" && (
+        <section aria-labelledby="plan-heading" className="space-y-4">
+          <h2
+            id="plan-heading"
+            ref={planHeadingRef}
+            tabIndex={-1}
+            className="text-base font-semibold text-gray-900 focus:outline-hidden"
+          >
+            Review plan
+          </h2>
+          {state.steps.length > 0 ? (
+            <>
+              <p className="text-sm text-gray-600">
+                Remove the steps you do not need, then run the review.
+              </p>
+              <ol className="space-y-3">
+                {state.steps.map((step) => (
+                  <li
+                    key={step.id}
+                    className="flex items-start justify-between gap-4 rounded-md border border-gray-200 bg-white p-4"
+                  >
+                    <div className="space-y-1 text-sm">
+                      <p className="font-semibold text-gray-900">
+                        {step.criterion}
+                      </p>
+                      <p className="text-gray-700">{step.check}</p>
+                    </div>
+                    <button
+                      type="button"
+                      ref={(element) => {
+                        if (element) {
+                          removeButtonRefs.current.set(step.id, element);
+                        } else {
+                          removeButtonRefs.current.delete(step.id);
+                        }
+                      }}
+                      onClick={() => handleRemove(step.id)}
+                      aria-label={`Remove ${step.criterion}`}
+                      className="shrink-0 cursor-pointer rounded-md border border-gray-300 px-3 py-1.5 text-sm font-semibold text-gray-800 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <button
+                type="button"
+                onClick={handleRun}
+                className="cursor-pointer rounded-md bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700"
+              >
+                Run review ({state.steps.length}{" "}
+                {state.steps.length === 1 ? "step" : "steps"})
+              </button>
+            </>
+          ) : (
+            <p className="text-sm text-gray-600">
+              Every step was removed. Plan the review again to get new steps.
+            </p>
+          )}
+        </section>
       )}
 
-      {state.status === "truncated" && (
-        <div
-          role="alert"
-          className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
-        >
-          <p className="font-semibold">Incomplete response</p>
-          <p className="mt-1">
-            {state.text
+      <Results state={state} />
+    </section>
+  );
+}
+
+const hasText = (state: ReviewState) =>
+  "results" in state &&
+  Object.values(state.results).some((result) => result.text !== "");
+
+function Alert({ state }: { state: ReviewState }) {
+  if (state.status === "error") {
+    return (
+      <div
+        role="alert"
+        className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+      >
+        <p className="font-semibold">
+          {state.phase === "plan" ? "Planning failed" : "Review failed"}
+        </p>
+        <p className="mt-1">
+          {state.message}
+          {hasText(state) ? " The review below is incomplete." : ""}
+        </p>
+      </div>
+    );
+  }
+
+  if (state.status === "truncated") {
+    return (
+      <div
+        role="alert"
+        className="rounded-md border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+      >
+        <p className="font-semibold">Incomplete response</p>
+        <p className="mt-1">
+          {state.phase === "plan"
+            ? "The connection closed before the plan arrived."
+            : hasText(state)
               ? "The connection closed before the review finished. The review below is incomplete."
               : "The connection closed before any response arrived."}
-          </p>
-        </div>
-      )}
+        </p>
+      </div>
+    );
+  }
 
-      {"text" in state && state.text && (
-        <div className="space-y-2 rounded-md border border-gray-200 bg-gray-50 p-4">
-          <h2 className="text-base font-semibold text-gray-900">
-            {isIncomplete ? "Partial review result" : "Review result"}
-          </h2>
-          <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap text-gray-800">
-            {state.text}
-          </pre>
-        </div>
-      )}
+  return null;
+}
+
+function Results({ state }: { state: ReviewState }) {
+  if (
+    state.status !== "reviewing" &&
+    state.status !== "done" &&
+    !(state.status === "error" && state.phase === "review") &&
+    !(state.status === "truncated" && state.phase === "review")
+  ) {
+    return null;
+  }
+  const isIncomplete = state.status === "error" || state.status === "truncated";
+
+  return (
+    <section aria-labelledby="results-heading" className="space-y-4">
+      <h2
+        id="results-heading"
+        className="text-base font-semibold text-gray-900"
+      >
+        {isIncomplete ? "Partial review result" : "Review result"}
+      </h2>
+      <ol className="space-y-3">
+        {state.steps.map((step) => {
+          const result = state.results[step.id];
+          return (
+            <li
+              key={step.id}
+              className="space-y-2 rounded-md border border-gray-200 bg-gray-50 p-4"
+            >
+              <h3 className="text-sm font-semibold text-gray-900">
+                {step.criterion}
+              </h3>
+              <p className="text-xs text-gray-600">
+                {STATUS_LABEL[result.status]}
+              </p>
+              {result.text !== "" && (
+                <pre className="font-sans text-sm leading-relaxed whitespace-pre-wrap text-gray-800">
+                  {result.text}
+                </pre>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </section>
   );
 }

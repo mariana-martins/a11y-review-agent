@@ -4,41 +4,43 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { type AgUiEvent } from "@/features/ag-ui";
+import { type PlanStep } from "@/features/plan";
 import { CodeReviewer } from "./CodeReviewer";
 
 // The component talks to the route through the global `fetch`. These tests
-// replace it with canned responses and check what the screen ends up showing.
-// Case numbers refer to the error list in PLANNING.md.
+// replace it with canned responses, one per request, and check what the
+// screen shows. Case numbers refer to the error list in PLANNING.md.
 
-const SOURCE = '<img src="a.png">';
+const SOURCE = '<img src="a.png"><div onClick="go()">Go</div>';
 const encoder = new TextEncoder();
+const threadId = "thread-1";
 
-const ids = { threadId: "thread-1", runId: "run-1", messageId: "message-1" };
-const runStarted: AgUiEvent = { type: "RUN_STARTED", ...ids };
-const runFinished: AgUiEvent = { type: "RUN_FINISHED", ...ids };
-const messageStart: AgUiEvent = {
-  type: "TEXT_MESSAGE_START",
-  messageId: ids.messageId,
-  role: "assistant",
-};
-const messageEnd: AgUiEvent = {
-  type: "TEXT_MESSAGE_END",
-  messageId: ids.messageId,
-};
-const content = (delta: string): AgUiEvent => ({
-  type: "TEXT_MESSAGE_CONTENT",
-  messageId: ids.messageId,
-  delta,
-});
+const STEPS: PlanStep[] = [
+  {
+    id: "step-1",
+    criterion: "1.1.1 Non-text Content",
+    check: "The img has alt.",
+  },
+  {
+    id: "step-2",
+    criterion: "4.1.2 Name, Role, Value",
+    check: "The div has a role.",
+  },
+  {
+    id: "step-3",
+    criterion: "2.1.1 Keyboard",
+    check: "The div works with keys.",
+  },
+];
 
 const sse = (...events: AgUiEvent[]) =>
   events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
 
-// A 200 SSE response that sends the given chunks. It closes after them
-// unless `keepOpen` is set, which lets a test check that the reader is cancelled.
+// A 200 SSE response that sends the given chunks, then closes unless `keepOpen`.
 function streamResponse(
   chunks: string[],
   { keepOpen = false, onCancel = () => {} } = {},
@@ -56,28 +58,99 @@ function streamResponse(
   });
 }
 
-function mockFetch(result: Response | Error) {
-  const fetchMock = vi.fn(() =>
-    result instanceof Error ? Promise.reject(result) : Promise.resolve(result),
-  );
+const planStream = (steps: PlanStep[] = STEPS) =>
+  streamResponse([
+    sse(
+      { type: "RUN_STARTED", threadId, runId: "run-1" },
+      {
+        type: "TOOL_CALL_START",
+        toolCallId: "tool-1",
+        toolCallName: "propose_plan",
+      },
+      {
+        type: "TOOL_CALL_ARGS",
+        toolCallId: "tool-1",
+        delta: JSON.stringify({ steps }),
+      },
+      { type: "TOOL_CALL_END", toolCallId: "tool-1" },
+      {
+        type: "RUN_FINISHED",
+        threadId,
+        runId: "run-1",
+        outcome: {
+          type: "interrupt",
+          interrupts: [
+            {
+              id: "plan-approval",
+              reason: "plan_approval",
+              toolCallId: "tool-1",
+            },
+          ],
+        },
+      },
+    ),
+  ]);
+
+// The review run's events for the given steps and texts.
+const stepEvents = (stepId: string, text: string): AgUiEvent[] => [
+  { type: "STEP_STARTED", stepName: stepId },
+  { type: "TEXT_MESSAGE_START", messageId: `m-${stepId}`, role: "assistant" },
+  { type: "TEXT_MESSAGE_CONTENT", messageId: `m-${stepId}`, delta: text },
+  { type: "TEXT_MESSAGE_END", messageId: `m-${stepId}` },
+  { type: "STEP_FINISHED", stepName: stepId },
+];
+const reviewStarted: AgUiEvent = {
+  type: "RUN_STARTED",
+  threadId,
+  runId: "run-2",
+};
+const reviewFinished: AgUiEvent = {
+  type: "RUN_FINISHED",
+  threadId,
+  runId: "run-2",
+};
+
+// Each call to fetch gets the next response (or rejects with the next error).
+function mockFetch(...results: (Response | Error)[]) {
+  const fetchMock = vi.fn(() => {
+    const result = results.shift();
+    if (!result) throw new Error("Unexpected fetch");
+    return result instanceof Error
+      ? Promise.reject(result)
+      : Promise.resolve(result);
+  });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
 
-function submitReview() {
+const sentBody = (fetchMock: ReturnType<typeof mockFetch>, call: number) =>
+  JSON.parse(
+    (fetchMock.mock.calls[call] as unknown as [string, RequestInit])[1]
+      .body as string,
+  );
+
+function requestPlan() {
   render(<CodeReviewer />);
   fireEvent.change(screen.getByLabelText("Source code to inspect"), {
     target: { value: SOURCE },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Review accessibility" }));
+  fireEvent.click(screen.getByRole("button", { name: "Plan review" }));
 }
+
+async function planShown() {
+  return screen.findByRole("heading", { name: "Review plan" });
+}
+
+const planItems = () =>
+  within(screen.getByRole("list")).getAllByRole("listitem");
 
 // "None leaves the screen stuck": every ending gives the button back.
 async function expectReadyForAnotherRun() {
   await waitFor(() => {
-    expect(
-      screen.getByRole("button", { name: "Review accessibility" }),
-    ).toHaveProperty("disabled", false);
+    expect(screen.getByRole("button", { name: "Plan review" })).toHaveProperty(
+      "disabled",
+      false,
+    );
   });
 }
 
@@ -86,92 +159,266 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a run that succeeds", () => {
-  test("posts the source to the route", async () => {
-    const fetchMock = mockFetch(streamResponse([sse(runStarted, runFinished)]));
-    submitReview();
-    await expectReadyForAnotherRun();
+describe("the plan", () => {
+  test("posts the source and shows the proposed steps, moving focus to the plan", async () => {
+    const fetchMock = mockFetch(planStream());
+    requestPlan();
+    const heading = await planShown();
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/review",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ source: SOURCE }),
-      }),
+    expect(sentBody(fetchMock, 0)).toEqual({ source: SOURCE });
+    expect(planItems().map((item) => item.textContent)).toEqual(
+      STEPS.map((step) => expect.stringContaining(step.criterion)),
     );
+    expect(document.activeElement).toBe(heading);
+    expect(
+      screen.getByRole("button", { name: "Run review (3 steps)" }),
+    ).toBeDefined();
+    await expectReadyForAnotherRun();
   });
 
-  test("shows the whole review and no alert", async () => {
-    mockFetch(
-      streamResponse([
-        sse(runStarted, messageStart, content("The <img> ")),
-        sse(content("has no alt."), messageEnd, runFinished),
-      ]),
-    );
-    submitReview();
+  test("removing a step takes it out and moves focus to the next step's button", async () => {
+    mockFetch(planStream());
+    requestPlan();
+    await planShown();
 
-    expect(await screen.findByText("The <img> has no alt.")).toBeDefined();
-    await expectReadyForAnotherRun();
-    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove ${STEPS[0].criterion}` }),
+    );
+
+    expect(planItems()).toHaveLength(2);
+    expect(screen.queryByText(STEPS[0].criterion)).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: `Remove ${STEPS[1].criterion}` }),
+      );
+    });
     expect(
-      screen.getByRole("heading", { name: "Review result" }),
+      screen.getByRole("button", { name: "Run review (2 steps)" }),
     ).toBeDefined();
   });
 
-  test("joins an event line split across chunks", async () => {
-    const stream = sse(runStarted, messageStart, content("Hello"));
-    mockFetch(
-      streamResponse([
-        stream.slice(0, stream.length - 10),
-        stream.slice(stream.length - 10),
-        ": keepalive\n\n",
-        sse(messageEnd, runFinished),
-      ]),
-    );
-    submitReview();
+  test("removing the last step moves focus to the previous one", async () => {
+    mockFetch(planStream());
+    requestPlan();
+    await planShown();
 
-    expect(await screen.findByText("Hello")).toBeDefined();
-    await expectReadyForAnotherRun();
-    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove ${STEPS[2].criterion}` }),
+    );
+
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: `Remove ${STEPS[1].criterion}` }),
+      );
+    });
+  });
+
+  test("removing every step hides the run button and returns focus to the plan heading", async () => {
+    mockFetch(planStream([STEPS[0]]));
+    requestPlan();
+    const heading = await planShown();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove ${STEPS[0].criterion}` }),
+    );
+
+    expect(screen.getByText(/Every step was removed/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: /Run review/ })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 });
 
-describe("before the stream: REQUEST_FAILED", () => {
+describe("the review", () => {
+  test("sends only the kept steps, on the plan's thread, for the source that was planned", async () => {
+    const fetchMock = mockFetch(
+      planStream(),
+      streamResponse([
+        sse(
+          reviewStarted,
+          ...stepEvents("step-1", "a"),
+          ...stepEvents("step-3", "c"),
+          reviewFinished,
+        ),
+      ]),
+    );
+    requestPlan();
+    await planShown();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: `Remove ${STEPS[1].criterion}` }),
+    );
+    // Editing the textarea after planning does not change what gets reviewed.
+    fireEvent.change(screen.getByLabelText("Source code to inspect"), {
+      target: { value: "<p>other</p>" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run review (2 steps)" }),
+    );
+    await screen.findByRole("heading", { name: "Review result" });
+
+    expect(sentBody(fetchMock, 1)).toEqual({
+      source: SOURCE,
+      threadId,
+      resume: [
+        {
+          interruptId: "plan-approval",
+          status: "resolved",
+          payload: { steps: [STEPS[0], STEPS[2]] },
+        },
+      ],
+    });
+  });
+
+  test("shows each step's result under its criterion, and no alert", async () => {
+    mockFetch(
+      planStream(),
+      streamResponse([
+        sse(reviewStarted, ...stepEvents("step-1", "Missing alt.")),
+        sse(
+          ...stepEvents("step-2", "No role."),
+          ...stepEvents("step-3", "Not focusable."),
+          reviewFinished,
+        ),
+      ]),
+    );
+    requestPlan();
+    await planShown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run review (3 steps)" }),
+    );
+
+    await screen.findByRole("heading", { name: "Review result" });
+    const results = await screen.findAllByRole("heading", { level: 3 });
+    expect(results.map((heading) => heading.textContent)).toEqual(
+      STEPS.map((step) => step.criterion),
+    );
+    await waitFor(() =>
+      expect(screen.getByText("Not focusable.")).toBeDefined(),
+    );
+    expect(screen.getByText("Missing alt.")).toBeDefined();
+    expect(screen.getAllByText("Done")).toHaveLength(3);
+    expect(screen.queryByRole("alert")).toBeNull();
+    await expectReadyForAnotherRun();
+  });
+
+  test("15. RUN_ERROR mid-review keeps finished steps and marks the result partial", async () => {
+    mockFetch(
+      planStream(),
+      streamResponse([
+        sse(reviewStarted, ...stepEvents("step-1", "Missing alt."), {
+          type: "RUN_ERROR",
+          code: "SOMETHING_NEW",
+          message: "The model stopped responding.",
+        }),
+      ]),
+    );
+    requestPlan();
+    await planShown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run review (3 steps)" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Review failed");
+    expect(alert.textContent).toContain("The model stopped responding.");
+    expect(alert.textContent).toContain("The review below is incomplete.");
+    expect(
+      screen.getByRole("heading", { name: "Partial review result" }),
+    ).toBeDefined();
+    expect(screen.getByText("Missing alt.")).toBeDefined();
+    await expectReadyForAnotherRun();
+  });
+
+  test("14. a review stream that closes early is truncated and keeps the text", async () => {
+    mockFetch(
+      planStream(),
+      streamResponse([
+        sse(reviewStarted, ...stepEvents("step-1", "Missing alt.")),
+      ]),
+    );
+    requestPlan();
+    await planShown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run review (3 steps)" }),
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Incomplete response");
+    expect(alert.textContent).toContain("The review below is incomplete.");
+    expect(
+      screen.getByRole("heading", { name: "Partial review result" }),
+    ).toBeDefined();
+    await expectReadyForAnotherRun();
+  });
+
+  test("14. a malformed event line is truncated and cancels the reader", async () => {
+    const onCancel = vi.fn();
+    mockFetch(
+      planStream(),
+      streamResponse(
+        [
+          sse(reviewStarted, ...stepEvents("step-1", "Missing alt.")),
+          "data: {not json\n\n",
+        ],
+        { keepOpen: true, onCancel },
+      ),
+    );
+    requestPlan();
+    await planShown();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Run review (3 steps)" }),
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Incomplete response",
+    );
+    expect(screen.getByText("Missing alt.")).toBeDefined();
+    expect(onCancel).toHaveBeenCalled();
+    await expectReadyForAnotherRun();
+  });
+});
+
+describe("failures before or during the plan", () => {
   test("11. a route that cannot be reached shows an alert", async () => {
     mockFetch(new TypeError("Failed to fetch"));
-    submitReview();
+    requestPlan();
 
-    expect(await screen.findByRole("alert")).toBeDefined();
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Planning failed",
+    );
     await expectReadyForAnotherRun();
   });
 
   test("a non-200 response with a { code, message } body shows its message", async () => {
     mockFetch(
       Response.json(
-        {
-          code: "MODEL_UNREACHABLE",
-          message: "Could not reach the local model server.",
-        },
+        { code: "MODEL_UNREACHABLE", message: "Could not reach mlx-serve." },
         { status: 503 },
       ),
     );
-    submitReview();
+    requestPlan();
 
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "Could not reach the local model server.",
+      "Could not reach mlx-serve.",
     );
     await expectReadyForAnotherRun();
   });
 
   test.each([
-    ["an HTML page", new Response("<h1>Bad gateway</h1>", { status: 502 })],
-    ["JSON without a message", Response.json({ code: "X" }, { status: 502 })],
-    ["no body", new Response(null, { status: 502 })],
+    [
+      "an HTML page",
+      () => new Response("<h1>Bad gateway</h1>", { status: 502 }),
+    ],
+    [
+      "JSON without a message",
+      () => Response.json({ code: "X" }, { status: 502 }),
+    ],
+    ["no body", () => new Response(null, { status: 502 })],
   ])(
     "12. a non-200 response with %s falls back to the HTTP status",
     async (_name, response) => {
-      mockFetch(response);
-      submitReview();
+      mockFetch(response());
+      requestPlan();
 
       expect((await screen.findByRole("alert")).textContent).toContain("502");
       await expectReadyForAnotherRun();
@@ -180,99 +427,43 @@ describe("before the stream: REQUEST_FAILED", () => {
 
   test("13. a 200 response without a body shows an alert", async () => {
     mockFetch(new Response(null, { status: 200 }));
-    submitReview();
+    requestPlan();
 
     expect(await screen.findByRole("alert")).toBeDefined();
     await expectReadyForAnotherRun();
   });
-});
 
-describe("during the stream", () => {
-  test("14. a stream that closes before a terminal event is truncated and keeps the text", async () => {
+  test("14. a plan stream that closes before the plan is truncated", async () => {
     mockFetch(
-      streamResponse([sse(runStarted, messageStart, content("The <img> "))]),
+      streamResponse([sse({ type: "RUN_STARTED", threadId, runId: "run-1" })]),
     );
-    submitReview();
-
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Incomplete response");
-    expect(alert.textContent).toContain("The review below is incomplete.");
-    expect(
-      screen.getByRole("heading", { name: "Partial review result" }),
-    ).toBeDefined();
-    expect(screen.getByText("The <img>")).toBeDefined();
-    await expectReadyForAnotherRun();
-  });
-
-  test("14. a stream that closes before any event is truncated", async () => {
-    mockFetch(streamResponse([]));
-    submitReview();
+    requestPlan();
 
     expect((await screen.findByRole("alert")).textContent).toContain(
-      "Incomplete response",
+      "The connection closed before the plan arrived.",
     );
-    expect(screen.queryByRole("heading", { name: "Review result" })).toBeNull();
     await expectReadyForAnotherRun();
   });
 
-  test("14. a malformed event line is truncated, keeps the text and cancels the reader", async () => {
-    const onCancel = vi.fn();
-    mockFetch(
-      streamResponse(
-        [
-          sse(runStarted, messageStart, content("The <img> ")),
-          "data: {not json\n\n",
-        ],
-        { keepOpen: true, onCancel },
-      ),
-    );
-    submitReview();
-
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Incomplete response",
-    );
-    expect(screen.getByText("The <img>")).toBeDefined();
-    expect(onCancel).toHaveBeenCalled();
-    await expectReadyForAnotherRun();
-  });
-
-  test("15. RUN_ERROR shows its message as sent and keeps the partial text", async () => {
+  test("RUN_ERROR during the plan shows its message, without calling anything incomplete", async () => {
     mockFetch(
       streamResponse([
-        sse(runStarted, messageStart, content("The <img> "), messageEnd, {
-          type: "RUN_ERROR",
-          code: "SOMETHING_NEW",
-          message: "The model stopped responding.",
-        }),
+        sse(
+          { type: "RUN_STARTED", threadId, runId: "run-1" },
+          {
+            type: "RUN_ERROR",
+            code: "PLAN_INVALID",
+            message: "The model did not return a usable plan. Try again.",
+          },
+        ),
       ]),
     );
-    submitReview();
+    requestPlan();
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The model stopped responding.");
-    expect(alert.textContent).toContain("The review below is incomplete.");
-    expect(
-      screen.getByRole("heading", { name: "Partial review result" }),
-    ).toBeDefined();
-    expect(screen.getByText("The <img>")).toBeDefined();
-    await expectReadyForAnotherRun();
-  });
-
-  test("RUN_ERROR before any text does not call a review incomplete", async () => {
-    mockFetch(
-      streamResponse([
-        sse(runStarted, {
-          type: "RUN_ERROR",
-          code: "MODEL_STALLED",
-          message: "The model stopped responding for 45s.",
-        }),
-      ]),
-    );
-    submitReview();
-
-    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Planning failed");
     expect(alert.textContent).toContain(
-      "The model stopped responding for 45s.",
+      "The model did not return a usable plan.",
     );
     expect(alert.textContent).not.toContain("incomplete");
     expect(screen.queryByRole("heading")).toBeNull();

@@ -15,23 +15,29 @@ Work in progress, built in seven sessions. [`PLANNING.md`](PLANNING.md) says whe
 
 What works today:
 
-- Paste HTML or JSX and get a WCAG 2.2 AA review that streams in as the model writes it.
+- Paste HTML or JSX and the model proposes a review plan: one WCAG 2.2 AA criterion per step. Remove the steps you do not need, then run the review, which streams in step by step. A removed step is never sent to the model.
 - The server speaks [AG-UI](https://docs.ag-ui.com/), an open protocol for agent events, so the page knows when a run starts, when text arrives, and how it ends.
 - Every failure ends in its own state, and none leaves the screen stuck: invalid input, a misconfigured server, a model server that is down, slow, silent or cut off, and a connection that drops mid-review. Text already received stays on screen, marked as partial.
 
-Not yet: the editable plan (session 3), the designed interface (session 4), interruption (session 5) and the public demo (session 7).
+Not yet: the designed interface (session 4), interruption (session 5), screen reader announcements (session 6) and the public demo (session 7).
 
 ## How it works
 
+A review is two runs of one agent, on the same thread:
+
 ```text
-Browser                          Next.js route                       Model server
-CodeReviewer ── POST { source } ──▶ /api/review ── chat completion ──▶ OpenAI-compatible
-reviewReducer ◀── AG-UI events ──── translates the ◀── SSE chunks ───── (local in development)
-                  over SSE          model's stream
+Browser                            /api/review                            Model server
+1. POST { source } ───────────────▶ forced propose_plan tool call ───────▶ OpenAI-compatible
+   plan on screen ◀── TOOL_CALL_* ── RUN_FINISHED (interrupt: plan-approval)  (local in development)
+   person removes steps
+2. POST { source, threadId, ──────▶ one request per kept step ──────────▶
+         resume: [kept steps] }
+   results per step ◀── STEP_STARTED, TEXT_MESSAGE_*, STEP_FINISHED ... RUN_FINISHED
 ```
 
-- **Route** (`src/app/api/review/route.ts`): adds the system prompt and model name on the server, calls the model, and turns its stream into AG-UI events: `RUN_STARTED`, `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END`, then `RUN_FINISHED` or `RUN_ERROR`. Errors before the stream opens are HTTP responses with a `{ code, message }` body. Two timers guard the model: 30 s for it to answer, 45 s of silence once it streams.
-- **Page** (`src/features/review/`): reads the event stream line by line and feeds each event to a `useReducer` state machine: `idle`, `starting`, `streaming`, `done`, `error`, `truncated`. A stream that closes without a final event is `truncated`, never mistaken for success.
+- **Route** (`src/app/api/review/`): adds the prompts and model name on the server. The plan run forces a `propose_plan` tool call, validates the plan and ends with an [AG-UI interrupt](docs/adr/0002-plan-approval-as-an-ag-ui-interrupt.md) asking for approval. The review run walks through the approved steps, one model request each. Errors before the stream opens are HTTP responses with a `{ code, message }` body; after, `RUN_ERROR`. Two timers guard the model: 30 s for it to answer, 45 s of silence once it streams.
+- **Page** (`src/features/review/`): reads the event stream line by line and feeds each event to a `useReducer` state machine: `idle`, `planning`, `plan_ready`, `reviewing`, `done`, `error`, `truncated`. A stream that closes without a final event is `truncated`, never mistaken for success.
+- **Plan** (`src/features/plan/`): the plan's shape and validation, shared by the route and the page.
 
 The full error list, with what triggers each case and what the person reads, is in [`PLANNING.md`](PLANNING.md#error-list).
 
