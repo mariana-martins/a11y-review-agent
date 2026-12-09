@@ -14,31 +14,26 @@ Not a backend engineer, and no background in databases, machine learning or data
 
 ## How I want to work
 
-This is a learning project. The goal is a project that works **and** that I can explain line by line.
+This is a learning project, but my time is the scarce resource. The goal is a project that works and whose decisions I understand, without writing every line. I learn visually and struggle with abstract explanations: show concrete data and where it goes, not descriptions of it.
 
-**I write by hand, always:**
+**Session map first.** Before writing code, publish a short visual page for the session: which files take part, the order they run in, and example data going in and out of each one (real request bodies, model chunks, AG-UI events, reducer states). I check it and adjust it; then the code starts.
 
-- the loop that consumes the stream
-- the handling of each error
-- cancellation
+**I write by hand:**
 
-Do not write these three for me, not even when I ask in a hurry. Explain, let me write, then critique.
+- Frontend code that uses a concept new to me, such as cancelling a request from the page with `AbortController` or a browser API I have not used. Tasks marked **(you)** in `PLANNING.md` are mine.
+- One connecting piece per session, chosen in the session map: frontend code in a part I already know (React, TypeScript) that only works if I understand the flow, such as the reducer cases for new events. You write its tests first, with concrete inputs and expected outputs; I make them pass.
 
-**You may write:** project configuration, deploy configuration, tests, repetitive types, and CSS I would already know how to write.
+Explain a new concept briefly, let me write, then review once. If I get stuck, give one hint at a time and never the project code itself.
 
-**New concepts:** before any code, explain how it works and why, without code. Then I write and you critique.
+**You write:** everything else: server routes, model calls, tool use, server-side cancellation, demo mode, configuration, deploy, types, tests, React components and CSS. I already know React and CSS and do not need to practise them here.
 
-**Hard rule:** no line stays in the project that I cannot explain out loud. If I accept something too quickly, ask me whether I understood it. Exception: tests you write. I check what they cover, not each line.
+**I decide:** design (Figma, visual system), what the screen announces and when, and anything that changes the product. Ask only when the answer changes what you build; otherwise pick a sensible default and say which one you picked.
 
-**When I get stuck or don't know what to write,** climb this ladder one step at a time, and stop as soon as I can continue:
+**Checkpoints:** two or three per session, not one report at the end, for example "server done" and then "screen done". Each checkpoint brings a small diff, the real data that goes in and out, what moved and why (before and after) when existing code moves, and one command or click for me to see it working. Do not stop after every function.
 
-1. A question that leads me to the next step.
-2. The problem broken into smaller steps, described in words, not code.
-3. The exact API or the documentation section to read, and what to look for in it.
-4. An analogy with something I already know from the frontend.
-5. Only if I explicitly ask: a minimal example in a different context from this project, which I adapt and rewrite myself.
+**Explanations:** short, concrete, with a frontend analogy, in the same message as the work. One check question per session, at the end.
 
-Never skip straight to the last step, and for the three hand-written areas never write the project code itself.
+**End of session:** update the session's visual page into a step-by-step tour of what was built (the session 3 page is the model), and add a summary to the notes page.
 
 ## Language
 
@@ -76,7 +71,7 @@ Never skip straight to the last step, and for the three hand-written areas never
 - The repository is public and its history is part of the portfolio.
 - Conventional Commits for every commit message.
 - New branches always start from `origin/main`: `git fetch origin`, then `git switch -c <type>/<short-description> origin/main`. `<type>` is a Conventional Commits type, for example `feat/plan-editor` or `chore/test-setup`.
-- Never commit or push until I have reviewed the change and explicitly said to commit and push.
+- You may create branches, commit and push. Open a pull request once a task passes the verification commands. I review and merge it, or ask you to merge it.
 - No `Co-Authored-By` trailer in commit messages.
 
 ## Documentation
@@ -84,7 +79,7 @@ Never skip straight to the last step, and for the three hand-written areas never
 - Three guide files only: `AGENTS.md`, `PLANNING.md`, `README.md` (plus `CLAUDE.md`, which only imports this file).
 - Do not create other documentation files. When a topic outgrows `PLANNING.md`, ask before giving it its own file.
 - From session 2 on, a decision that outlives a session goes to `docs/adr/` as a short record: context, decision, consequence.
-- Update `PLANNING.md` at the end of every session: what got done, what changed and why.
+- Update `PLANNING.md` at the end of every session: what got done, what changed and why, in short bullets.
 
 ## Verification commands
 

@@ -4,6 +4,8 @@ Seven sessions. Each task has a "done when" criterion; a task is done only when 
 
 Status: `[ ]` not started · `[~]` in progress · `[x]` done
 
+Tasks marked **(you)** are mine: design, manual testing, writing, and frontend code that uses a concept new to me. Each session I also write one connecting piece, chosen in the session map, against tests the agent writes first. The agent writes the rest (see `AGENTS.md`).
+
 At the end of every session, update this file: what got done, what changed and why.
 
 Each session ends with something that works. Sessions 1–3 are ugly on purpose: design comes in at session 4, once there is real behavior to design for. If energy runs out, stop after session 4: sessions 1–4 already make a presentable project, and 5–7 are what make it different.
@@ -90,9 +92,9 @@ Open questions, to answer in this session:
 - When a run finishes normally with all its findings, which of the seven states does the screen show? Is "finished" an eighth state?
 - How does a screen reader user learn that the run has ended? (Crosses with session 6.)
 
-- [ ] Design the seven states in Figma: empty, plan, running, finding, uncertainty, error, cancelled
+- [ ] **(you)** Design the seven states in Figma: empty, plan, running, finding, uncertainty, error, cancelled
       Done when: seven screens exist, not only the happy path
-- [ ] Define the visual system: typography, color, spacing, border weight
+- [ ] **(you)** Define the visual system: typography, color, spacing, border weight
       Done when: a small set of tokens exists and the screen does not look like a template
 - [ ] Implement the states
       Done when: each of the seven can be reached on the real screen
@@ -103,7 +105,7 @@ Understand by the end: `AbortController` on the client and on the server.
 
 To evaluate: AG-UI has no cancel event, but spec 1.0 adds `RUN_FINISHED` with `outcome: { type: "cancelled" }`, sent by the server when it stops a run on purpose. A client that abandons the stream has a "truncated run", not a cancelled one, and must not invent a `RUN_FINISHED`. Redirecting may fit the same interrupt and resume mechanism as session 3.
 
-- [ ] Cancel on the client
+- [ ] **(you)** Cancel on the client
       Done when: the button stops the screen from updating
 - [ ] Propagate the cancellation to the server
       Done when: cancelling actually stops spending tokens, instead of only hiding the result
@@ -114,7 +116,9 @@ To evaluate: AG-UI has no cancel event, but spec 1.0 adds `RUN_FINISHED` with `o
 
 Understand by the end: the angle nobody has solved, and the basis for the article.
 
-- [ ] Test what exists with a screen reader and write down what is unbearable
+You decide how streaming content, focus and state are announced; the agent implements it, and you verify each change with a screen reader.
+
+- [ ] **(you)** Test what exists with a screen reader and write down what is unbearable
       Done when: a list of observed problems exists, not assumed ones
 - [ ] Solve the announcement of streaming content
       Done when: you can follow along without being interrupted at every token
@@ -139,15 +143,15 @@ Open question, to answer in this session: the own key passes through our server 
       Done when: files exist with the chunks and timings of a real run
 - [ ] Build the demo mode that replays the fixtures at the original pace
       Done when: the full experience runs with zero API calls
-- [ ] Choose the cloud provider and set a spending cap
+- [ ] **(you)** Choose the cloud provider and set a spending cap
       Done when: the cloud provider is chosen and recorded in an ADR, and a monthly limit exists in its dashboard before the first cloud call
 - [ ] Add the bring-your-own-key field
       Done when: whoever pastes their own key runs live; invalid key and rate limit show their own error states; the key is stored only in the browser and used only in passing, never stored or logged on the server
 - [ ] Deploy to Vercel with demo mode as the default
       Done when: a public URL exists that works and does not spend your money
-- [ ] Record a short video and write the README
+- [ ] **(you)** Record a short video and write the README
       Done when: the project can be understood in thirty seconds without running anything
-- [ ] Write the case study
+- [ ] **(you)** Write the case study
       Done when: it is in the portfolio with the design reasoning, not only screenshots
 
 ## Planned dependencies
@@ -195,14 +199,13 @@ Decisions so far:
 
 ### Session 2
 
-- Default development model changed to `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit`, released early December 2026. Mixture of experts: 35B parameters, about 3B active per token, so it answers fast for its size. First impression: faster than Inkling 8-bit with good review quality. Not measured yet: run the same smoke test (tokens/s, relevant criteria) in session 3, when the models are compared.
-- AG-UI docs checked against spec 1.0 (`@ag-ui/core` 1.0.5, published 2026-11-17). Rules that shape the route: a stream must begin with `RUN_STARTED` or `RUN_ERROR`; nothing follows `RUN_ERROR`; every message must be closed before the run ends; `TEXT_MESSAGE_CONTENT` deltas are non-empty; a 200 response alone is not success; errors before the stream opens are HTTP errors, errors after are `RUN_ERROR` in the stream; the SSE consumer ignores `event:`, `id:`, `retry:` and comment lines such as `: keepalive`. Reasoning events are `REASONING_*`; `THINKING_*` is deprecated.
-- The spec's request body is `RunAgentInput` (thread, run, messages, tools, state). The route keeps `{ source }` for now: this page is its only client. Revisit in session 3, when threads and resume need `threadId`.
-- AG-UI events typed by hand in `src/features/ag-ui/`, without the SDK packages; the request body stays `{ source }`. Recorded in ADR 0001.
-- Review state machine drafted before the reducer: `idle`, `starting`, `streaming`, `done`, `truncated`, `error`. Actions: `SUBMIT`, `REQUEST_FAILED`, the six AG-UI events, and `STREAM_CLOSED`, sent by the loop on every close; the current state decides whether the close is normal or a truncated run. Partial text stays on `error` and `truncated`, so work the person was already reading never disappears.
-- `reviewReducer` written in `src/features/review/reviewReducer.ts`, with one test per table cell in `reviewReducer.test.ts`. Change from the table: when reading the stream fails mid-run, the loop dispatches `STREAM_CLOSED`, not `REQUEST_FAILED`, so a dropped connection is a truncated run however the browser reports it.
-- A malformed event line ends the reading and the run becomes `truncated`, rather than skipping the line and reading on. The reader is still not cancelled when that happens: session 5.
-- Error list written in this file, under session 2. The route reports what it knows (HTTP status before the stream, `RUN_ERROR` during it); `truncated` stays for what only the browser sees. Model stream ending without `[DONE]` counts as a failure, not a success: without it, a finished answer and a cut one look the same. Timeouts: 30 s for the model to answer, 45 s of silence during the stream.
-- Every case of the error list triggered on purpose against a running dev server: a fake model server for timeouts, stalls, drops and bad chunks, the real `mlx-serve` for a full review and a wrong `MODEL_NAME`. All matched the list. Found: `mlx-serve` ignores the model name, and its 400 means a malformed request, so only 404 maps to `MODEL_NOT_LOADED`.
-- Messages: the route names the cause; the screen, which knows whether text arrived, adds "The review below is incomplete." and titles the text "Partial review result". Local-only errors (2, 3, 4, 6) name `.env.local` or `mlx-serve`, since the reader is the developer.
-- Route tests (`route.test.ts`) replace the model server with a fake one and run the 30 s and 45 s timers on a fake clock; component tests (`CodeReviewer.test.tsx`) check each case ends in its state with the button usable again.
+- Default development model: `ddalcu/Qwen4-35B-A3B-MLX-Serve-8bit` (early December 2026). Mixture of experts, 35B parameters with about 3B active per token, so it is fast for its size. Not measured yet: compare with the others in session 3.
+- AG-UI spec 1.0 rules that shape the route: start with `RUN_STARTED` or `RUN_ERROR`; nothing after `RUN_ERROR`; close every message before the run ends; no empty deltas; errors before the stream are HTTP errors, errors after are `RUN_ERROR`; a 200 alone is not success; consumers ignore `event:`, `id:`, `retry:` and comment lines. Reasoning events are `REASONING_*`.
+- AG-UI events typed by hand, without the SDK packages, and the request body stays `{ source }` instead of `RunAgentInput`. ADR 0001; revisit in session 3.
+- Review state machine: `idle`, `starting`, `streaming`, `done`, `truncated`, `error`. Actions: `SUBMIT`, `REQUEST_FAILED`, the six AG-UI events, and `STREAM_CLOSED` on every close; the current state decides whether a close is normal or truncated. Partial text stays on `error` and `truncated`.
+- A malformed event line ends the reading, cancels the reader, and the run becomes `truncated`.
+- Error list above. The route reports what it knows; `truncated` is for what only the browser sees. A model stream without `[DONE]` is a failure. Timeouts: 30 s to answer, 45 s of silence.
+- Every case triggered against a running dev server (a fake model server, and the real `mlx-serve`). `mlx-serve` ignores the model name and answers 400 to malformed requests, so only 404 maps to `MODEL_NOT_LOADED`.
+- Messages: the route names the cause; the screen, which knows whether text arrived, marks partial text. Local-only errors name `.env.local` or `mlx-serve`.
+- Workflow changed at the end of the session: the question-and-answer rounds took too long and cost too much. The agent now writes everything except frontend code that uses a concept new to me, explains in one paragraph, asks one check question per session, and opens pull requests on its own. See `AGENTS.md`.
+- Adjusted after session 3, which the agent did end to end: a summary at the end was too abstract to learn from. Each session now starts with a visual map of the flow with example data, has two or three checkpoints, and I write one connecting piece against tests written first.
