@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { type AgUiEvent } from "@/features/ag-ui";
+import { parseFindings, REPORT_FINDINGS_TOOL } from "@/features/findings";
 import {
   PLAN_APPROVAL_INTERRUPT,
   PROPOSE_PLAN_TOOL,
@@ -25,7 +26,8 @@ import { planRequest, stepRequest } from "./prompts";
 // 2. Review run. Body: { source, threadId, resume: [{ interruptId, status,
 //    payload: { steps } }] }, with the steps the person kept. The route walks
 //    through them one by one, one model request per step, each inside
-//    STEP_STARTED / STEP_FINISHED.
+//    STEP_STARTED / STEP_FINISHED. The model reports each step's findings
+//    through a report_findings tool call.
 //
 // Errors before the stream opens are HTTP responses with { code, message };
 // errors after it opens are RUN_ERROR events.
@@ -122,26 +124,15 @@ async function planRun(
   return eventStream(async (send) => {
     send({ type: "RUN_STARTED", threadId, runId });
 
-    // The tool call's arguments may arrive split across chunks: join them,
-    // and only parse once the model has finished.
-    let args = "";
+    let args: unknown;
     try {
-      for await (const chunk of readModelChunks(model.call)) {
-        const toolCall = chunk.choices?.[0]?.delta?.tool_calls?.[0];
-        args += toolCall?.function?.arguments ?? "";
-      }
+      args = await readToolArguments(model.call);
     } catch (error) {
       send(runError(error));
       return;
     }
 
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(args);
-    } catch {
-      // Not JSON: parseProposedPlan(null) reports it below.
-    }
-    const steps = parseProposedPlan(parsed);
+    const steps = parseProposedPlan(args);
     if (!steps) {
       send({
         type: "RUN_ERROR",
@@ -152,18 +143,7 @@ async function planRun(
     }
 
     // The validated plan, with ids, goes to the page as the tool call.
-    const toolCallId = crypto.randomUUID();
-    send({
-      type: "TOOL_CALL_START",
-      toolCallId,
-      toolCallName: PROPOSE_PLAN_TOOL,
-    });
-    send({
-      type: "TOOL_CALL_ARGS",
-      toolCallId,
-      delta: JSON.stringify({ steps }),
-    });
-    send({ type: "TOOL_CALL_END", toolCallId });
+    const toolCallId = sendToolCall(send, PROPOSE_PLAN_TOOL, { steps });
     send({
       type: "RUN_FINISHED",
       threadId,
@@ -212,35 +192,69 @@ async function reviewRun(
       }
 
       send({ type: "STEP_STARTED", stepName: step.id });
-
-      // One message per step, opened on the first non-empty delta.
-      const messageId = crypto.randomUUID();
-      let messageOpen = false;
-      const closeStep = () => {
-        if (messageOpen) send({ type: "TEXT_MESSAGE_END", messageId });
+      const finishStep = () =>
         send({ type: "STEP_FINISHED", stepName: step.id });
-      };
 
+      let args: unknown;
       try {
-        for await (const chunk of readModelChunks(call)) {
-          const delta = chunk.choices?.[0]?.delta?.content;
-          if (typeof delta !== "string" || delta === "") continue;
-          if (!messageOpen) {
-            send({ type: "TEXT_MESSAGE_START", messageId, role: "assistant" });
-            messageOpen = true;
-          }
-          send({ type: "TEXT_MESSAGE_CONTENT", messageId, delta });
-        }
+        args = await readToolArguments(call);
       } catch (error) {
-        closeStep();
+        finishStep();
         send(runError(error));
         return;
       }
-      closeStep();
+
+      // Like the plan: an invalid answer ends the run. Earlier steps keep
+      // their findings, because they were already sent.
+      const findings = parseFindings(args);
+      if (!findings) {
+        finishStep();
+        send({
+          type: "RUN_ERROR",
+          code: "FINDINGS_INVALID",
+          message: `The model did not return usable findings for ${step.criterion}. Try again.`,
+        });
+        return;
+      }
+
+      sendToolCall(send, REPORT_FINDINGS_TOOL, { findings });
+      finishStep();
     }
 
     send({ type: "RUN_FINISHED", threadId, runId });
   });
+}
+
+// Reads a forced tool call from the model stream. The arguments may arrive
+// split across chunks, after reasoning text that is ignored: they are joined,
+// and parsed only once the model has finished. Returns the parsed JSON, or
+// null when it is not JSON, for the caller's parser to reject. Model
+// failures throw ModelStreamError.
+async function readToolArguments(call: ModelCall): Promise<unknown> {
+  let args = "";
+  for await (const chunk of readModelChunks(call)) {
+    const toolCall = chunk.choices?.[0]?.delta?.tool_calls?.[0];
+    args += toolCall?.function?.arguments ?? "";
+  }
+  try {
+    return JSON.parse(args);
+  } catch {
+    return null;
+  }
+}
+
+// Sends validated arguments to the page as one complete tool call, START,
+// ARGS, END, and returns its id.
+function sendToolCall(
+  send: (event: AgUiEvent) => void,
+  toolCallName: string,
+  args: unknown,
+): string {
+  const toolCallId = crypto.randomUUID();
+  send({ type: "TOOL_CALL_START", toolCallId, toolCallName });
+  send({ type: "TOOL_CALL_ARGS", toolCallId, delta: JSON.stringify(args) });
+  send({ type: "TOOL_CALL_END", toolCallId });
+  return toolCallId;
 }
 
 // An SSE response whose events are written by `run`. `run` sends the terminal
