@@ -1,0 +1,114 @@
+/*
+ * Design tokens exported from the Figma library (a11-review-agent, page
+ * Components), version "Draft screens for sessions 5 and 7", 2026-12-11.
+ * Names follow each Figma variable's code syntax. The library has one theme,
+ * dark: semantic tokens alias primitives, and components use semantic tokens
+ * only. Change values in Figma first, then here.
+ */
+
+:root {
+  /* Primitives: raw palette, never used by components directly */
+  --colour-ink: #0a0a0a;
+  --colour-ink-800: #2b2b2b;
+  --colour-paper: #ffffff;
+  --colour-grey-400: #858585;
+  --colour-yellow: #ffe500;
+  --colour-yellow-600: #ccb700;
+  --colour-red: #c8102e;
+  --colour-red-300: #ff6b7d;
+  --colour-blue: #1f3bff;
+  --colour-blue-300: #7b93ff;
+
+  /* Semantic colours */
+  --colour-surface-default: var(--colour-ink);
+  --colour-surface-inverse: var(--colour-paper);
+  --colour-surface-pressed: var(--colour-ink-800);
+  --colour-text-default: var(--colour-paper);
+  --colour-text-inverse: var(--colour-ink);
+  --colour-text-placeholder: var(--colour-grey-400);
+  --colour-text-accent: var(--colour-yellow);
+  --colour-text-error: var(--colour-red-300);
+  --colour-text-disabled: var(--colour-grey-400);
+  --colour-border-default: var(--colour-paper);
+  --colour-border-inverse: var(--colour-ink);
+  --colour-border-error: var(--colour-red-300);
+  --colour-border-disabled: var(--colour-grey-400);
+  --colour-accent: var(--colour-yellow);
+  --colour-accent-pressed: var(--colour-yellow-600);
+  --colour-on-accent: var(--colour-ink);
+  --colour-error: var(--colour-red);
+  --colour-on-error: var(--colour-paper);
+  --colour-shadow: var(--colour-paper);
+  --colour-focus-ring: var(--colour-blue-300);
+
+  /* Spacing: padding and gaps */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-40: 40px;
+  --space-48: 48px;
+
+  /* Borders and corners */
+  --border-width-thin: 2px;
+  --border-width-thick: 3px;
+  --radius-sm: 5px;
+
+  /* Hard offset shadows: no blur, offset down and right */
+  --shadow-offset-sm: 3px;
+  --shadow-offset-md: 6px;
+  --shadow-offset-lg: 8px;
+  --shadow-sm: var(--shadow-offset-sm) var(--shadow-offset-sm) 0 0
+    var(--colour-shadow);
+  --shadow-md: var(--shadow-offset-md) var(--shadow-offset-md) 0 0
+    var(--colour-shadow);
+  --shadow-lg: var(--shadow-offset-lg) var(--shadow-offset-lg) 0 0
+    var(--colour-shadow);
+
+  /* Focus ring: solid, 3px, about 7:1 against the dark surface */
+  --focus-ring-width: 3px;
+  --focus-ring: 0 0 0 var(--focus-ring-width) var(--colour-focus-ring);
+
+  /*
+   * Typography. Line height is "auto" in Figma, so "normal" here.
+   * Stamp is uppercase; Button/underline and Body/strong-underline are the
+   * hover variants of Button and Body/strong, with an underline.
+   */
+  --font-display: "Archivo", sans-serif;
+  --font-body: "Inter", sans-serif;
+  --font-code: "IBM Plex Mono", monospace;
+
+  --type-display-lg-size: 40px;
+  --type-display-lg-weight: 800;
+  --type-display-md-size: 32px;
+  --type-display-md-weight: 800;
+  --type-heading-size: 24px;
+  --type-heading-weight: 800;
+  --type-title-size: 18px;
+  --type-title-weight: 600;
+  --type-button-size: 16px;
+  --type-button-weight: 700;
+  --type-body-default-size: 15px;
+  --type-body-default-weight: 400;
+  --type-body-strong-size: 14px;
+  --type-body-strong-weight: 600;
+  --type-body-small-size: 13px;
+  --type-body-small-weight: 400;
+  --type-caption-size: 12px;
+  --type-caption-weight: 400;
+  --type-code-default-size: 13px;
+  --type-code-default-weight: 400;
+  --type-code-strong-size: 13px;
+  --type-code-strong-weight: 700;
+  --type-code-small-size: 11px;
+  --type-code-small-weight: 400;
+  --type-stamp-size: 12px;
+  --type-stamp-weight: 700;
+}
